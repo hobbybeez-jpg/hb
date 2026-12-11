@@ -1,0 +1,38 @@
+# 把 supabase/functions/receiving-tracker 部署到 Supabase。
+# main 上這個 function 有變動時自動執行；也可以在 Actions 頁手動執行。
+# 需要一個 repository secret：
+#   SUPABASE_ACCESS_TOKEN   Supabase 網站 Account → Access Tokens 產生的權杖
+#                           （範圍只選這個 project，需要 Edge Functions 的部署權限）
+name: receiving-tracker deploy
+
+on:
+  push:
+    branches: [main]
+    paths: ['supabase/functions/receiving-tracker/**']
+  workflow_dispatch:
+
+concurrency:
+  group: receiving-tracker-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      PROJECT_REF: ibizemppcvlllhczjkgu
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: Deploy edge function
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: |
+          if [ -z "$SUPABASE_ACCESS_TOKEN" ]; then
+            echo "::error::請先設定 SUPABASE_ACCESS_TOKEN 這個 secret（見本檔開頭說明）"
+            exit 1
+          fi
+          supabase functions deploy receiving-tracker --project-ref "$PROJECT_REF" --use-api
