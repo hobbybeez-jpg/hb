@@ -734,19 +734,20 @@ function renderList() {
     <div class="ship-card ${s.done ? 'done' : ''}" data-id="${esc(s.shipmentId)}" tabindex="0">
       <div class="row" style="flex-wrap:nowrap;align-items:flex-start">
         <div class="grow" style="min-width:0"><div class="sc-name">${esc(s.name)}</div>
-          <div class="small muted">${esc(s.supplier || '(no supplier)')} · ${fmtDate(s.createdAt)}</div></div>
+          <div class="small muted">${esc(s.supplier || '(no supplier)')} · updated ${fmtTime(s.updatedAt)}</div></div>
         <span class="chev" aria-hidden="true">›</span></div>
       ${progressBar(s)}
       <div class="row"><span class="row" style="gap:4px">${next(s)}</span><span class="grow"></span>
         <span class="small muted nowrap">${s.receivedUnits}/${s.expectedUnits} recv${s.renfrewUnits ? ` · Renfrew ${s.countedUnits}/${s.renfrewUnits}` : ''}</span></div>
     </div>`).join('')}</div>`;
   box.innerHTML = stepChip + cards + `<div class="table-wrap hide-sm"><table class="grid ships"><thead><tr>
-      <th>Shipment</th><th>Supplier</th><th class="hide-sm">Created</th><th>Progress</th><th>Next Step</th><th class="hide-sm">Inventory</th><th class="num">Received</th><th></th>
+      <th>Shipment</th><th>Supplier</th><th class="hide-sm">Created</th><th class="hide-sm">Updated</th><th>Progress</th><th>Next Step</th><th class="hide-sm">Inventory</th><th class="num">Received</th><th></th>
     </tr></thead><tbody>${rows.map((s) => `
       <tr class="${s.done ? 'done' : ''}" data-id="${esc(s.shipmentId)}" tabindex="0">
         <td class="ship-name mono">${esc(s.name)}</td>
         <td>${esc(s.supplier || '(no supplier)')}</td>
         <td class="nowrap hide-sm">${fmtDate(s.createdAt)}</td>
+        <td class="nowrap hide-sm">${fmtTime(s.updatedAt)}</td>
         <td>${progressBar(s)}</td>
         <td>${next(s)}</td>
         <td class="hide-sm">${whTag(s)}</td>

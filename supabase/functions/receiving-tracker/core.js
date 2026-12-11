@@ -984,7 +984,9 @@ const API = {
     const where = filter === 'done' ? 't.s5_at is not null' : filter === 'all' ? 'true' : 't.s5_at is null';
     const rows = await tx.query(
       `select ${shipmentColumns(wh)}, coalesce(agg.line_count, 0) as line_count,
-              coalesce(agg.expected_units, 0) as expected_units, coalesce(agg.received_units, 0) as received_units
+              coalesce(agg.expected_units, 0) as expected_units, coalesce(agg.received_units, 0) as received_units,
+              greatest(coalesce(s.created_at, t.created_at), t.s2_at, t.s3_at, t.s4a_at, t.s4b_at, t.s5_at,
+                       (select max(e.at) from trk.events e where e.shipment_id = t.shipment_id)) as last_updated
        from trk.shipments t ${whJoin(wh)}
        left join lateral (
          ${wh ? `select count(*) as line_count, sum(expected_qty) as expected_units, sum(received_qty) as received_units
@@ -992,10 +994,11 @@ const API = {
               : 'select 0 as line_count, 0 as expected_units, 0 as received_units'}
        ) agg on true
        where not t.ignored and ${where}
-       order by t.s5_at desc nulls first, coalesce(s.created_at, t.created_at) desc
+       order by last_updated desc nulls last, t.shipment_id
        limit 300`
     );
     return rows.map((r) => Object.assign(shipmentOut(r), {
+      updatedAt: r.last_updated,
       lineCount: Number(r.line_count),
       expectedUnits: Number(r.expected_units),
       receivedUnits: Number(r.received_units)
