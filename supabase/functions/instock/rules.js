@@ -152,11 +152,13 @@ const optionValue = (variant, name) => (variant.selectedOptions.find((o) => o.na
 const otherOptions = (variant, name) => JSON.stringify(variant.selectedOptions.filter((o) => o.name !== name).map((o) => [o.name, o.value]));
 
 // product: from getProduct(). publications: [{ id, name }]. prices: { [variantId]: price typed by the user }
+// stock: { [variantId]: available quantity typed by the user for the Marine Drive location } (blank = no change)
 // `blockers` stop the conversion; `warnings` need a look first.
-export function planConversion(product, publications, prices) {
+export function planConversion(product, publications, prices, stock) {
   const blockers = [];
   const warnings = [];
   const typed = prices || {};
+  const typedStock = stock || {};
   const description = cleanDescription(product.descriptionHtml);
 
   // Payment Option: keep "Pay in full", delete the deposit
@@ -182,19 +184,24 @@ export function planConversion(product, publications, prices) {
     const compare = money(v.compareAtPrice);
     const regular = keep.length === 1 ? description.regularPrice : null;
     let suggested = now;
-    if (compare && Number(compare) > Number(now || 0)) {
-      suggested = compare;
-      if (regular && regular !== compare) warnings.push(`Compare-at price is $${compare} but the description says Regular Price $${regular}. Please check the price.`);
-    } else if (regular && regular !== now) {
+    const original = compare && Number(compare) > Number(now || 0) ? compare : null;
+    if (regular) {
       suggested = regular;
-      warnings.push(`No compare-at price above the current price, so the Regular Price in the description ($${regular}) is used. Please check the price.`);
-    } else if (option && !regular) {
+      if (original && original !== regular) warnings.push(`The description says Regular Price $${regular} but the compare-at price is $${original}. Please check the price.`);
+      else if (Number(regular) < Number(now)) warnings.push(`Regular Price in the description ($${regular}) is lower than the current price ($${now}). Please check the price.`);
+    } else if (original) {
+      suggested = original;
+    } else if (option) {
       warnings.push(`${label(v) ? label(v) + ': ' : ''}original price not found (no compare-at price). Please check the price.`);
     }
     const has = Object.prototype.hasOwnProperty.call(typed, v.id);
     const price = has ? money(typed[v.id]) : suggested;
     if (!price) blockers.push(`Please enter a valid price${label(v) ? ' for ' + label(v) : ''}.`);
-    return { id: v.id, label: label(v), sku: v.sku || '', barcode: v.barcode || '', price, oldPrice: v.price, oldCompareAtPrice: v.compareAtPrice, oldInventoryPolicy: v.inventoryPolicy, oldRequiresShipping: v.requiresShipping };
+    const entry = String(typedStock[v.id] == null ? '' : typedStock[v.id]).trim();
+    const quantity = /^-?\d{1,5}$/.test(entry) ? Number(entry) : null;
+    if (entry && quantity === null) blockers.push(`Please enter a whole number for the stock${label(v) ? ' of ' + label(v) : ''}.`);
+    else if (entry && !v.tracked) blockers.push('Shopify does not track the stock of this product, so it cannot be set. Leave the stock blank.');
+    return { inventoryItemId: v.inventoryItemId, stock: quantity, oldStock: v.locationQuantity, id: v.id, label: label(v), sku: v.sku || '', barcode: v.barcode || '', price, oldPrice: v.price, oldCompareAtPrice: v.compareAtPrice, oldInventoryPolicy: v.inventoryPolicy, oldRequiresShipping: v.requiresShipping };
   });
 
   // Pre-ordered units: both variants together, normally 0 or negative
@@ -242,6 +249,11 @@ export function fingerprintSource(product, publications) {
   ]);
 }
 
+// Stock as shown in the preview: checked only when the user typed a new quantity
+export function stockSource(product) {
+  return JSON.stringify(product.variants.map((v) => [v.id, v.inventoryQuantity, v.locationQuantity]));
+}
+
 // What did not end up as planned, read back from Shopify after the conversion
 export function verifyConversion(product, plan) {
   const notes = [];
@@ -252,6 +264,7 @@ export function verifyConversion(product, plan) {
     if (money(v.price) !== want.price) notes.push(`${name}price is $${v.price}, not $${want.price}.`);
     if (v.compareAtPrice != null && Number(v.compareAtPrice) > 0) notes.push(`${name}compare-at price is still set.`);
     if (v.inventoryPolicy !== 'DENY') notes.push(`${name}"Sell when out of stock" is still on.`);
+    if (want.stock != null && v.locationQuantity !== want.stock) notes.push(`${name}stock at Marine Drive is ${v.locationQuantity == null ? 'not set' : v.locationQuantity}, not ${want.stock}. Please check it in Shopify.`);
     if (!v.requiresShipping) notes.push(`${name}shipping is still off.`);
   }
   if (plan.option && product.options.some((o) => o.id === plan.option.id)) notes.push(`"${plan.option.name}" is still there.`);

@@ -213,10 +213,11 @@
         <li>Removes the tags <span class="mono">Pre-Order</span> and <span class="mono">open</span>.</li>
         <li>Deletes the pre-order text from "Expected Release Date" to "Shipping costs will be invoiced…" in the description, and the line below it.</li>
         <li>Deletes the deposit variant and the Payment Option. The "Pay in full" variant stays (same SKU and barcode).</li>
-        <li>Price: back to the compare-at price; compare-at price is cleared.</li>
+        <li>Price: the Regular Price in the description, or the price you type; compare-at price is cleared.</li>
+        <li>Stock at Vancouver (Marine Drive): set to the number you type. Blank = no change.</li>
         <li>Unticks "Sell when out of stock" and ticks shipping.</li>
       </ol>
-      <div class="small muted" style="margin-top:8px">Stock quantities and the title are not changed. Every product is backed up first; see History to undo.</div>
+      <div class="small muted" style="margin-top:8px">Stock at other locations and the title are not changed. Every product is backed up first; see History to undo.</div>
     </div>
     <div class="card" style="max-width:640px;margin-top:12px">
       <div class="section-title" style="margin-top:0">Shopify</div>
@@ -442,13 +443,13 @@ function renderResults() {
 // ---------------- Preview ----------------
 async function review() {
   const ids = state.products.filter((p) => state.selected.has(p.id)).map((p) => p.id);
-  state.previews = ids.map((id) => ({ id, title: state.products.find((p) => p.id === id).title, state: 'loading', prices: {} }));
+  state.previews = ids.map((id) => ({ id, title: state.products.find((p) => p.id === id).title, state: 'loading', prices: {}, stock: {} }));
   renderResults(); renderPreviews();
   window.scrollTo(0, 0);
   for (const p of state.previews.slice()) await loadPreview(p);
 }
 async function loadPreview(p) {
-  Object.assign(p, { state: 'loading', error: '', prices: {} });
+  Object.assign(p, { state: 'loading', error: '', prices: {}, stock: {} });
   renderPreview(p);
   try {
     const r = await api('preview', { productId: p.id });
@@ -478,6 +479,7 @@ function unitsHtml(inv) {
   const n = -inv.total;
   return `<div class="count">${n}</div><div class="small muted">stock ${inv.total} = pay in full ${inv.full} + deposit ${inv.deposit}</div>`;
 }
+const stockText = (list) => list.map((s) => `${s.label ? esc(s.label) + ': ' : ''}${s.from == null ? 'not stocked' : esc(s.from)} → <b>${esc(s.to)}</b>`).join(', ');
 function notesHtml(list) { return list && list.length ? `<div class="note-box">⚠ Please check:<br>${list.map(esc).join('<br>')}</div>` : ''; }
 const change = (from, to) => `<span class="strike">${esc(from)}</span> → <b>${esc(to)}</b>`;
 
@@ -489,7 +491,7 @@ function renderPreview(p) {
   const head = (left, right) => `<div class="pv-head">${left}<div class="grow"><div class="pname">${esc(p.title)}</div>${link ? `<a class="small" href="${esc(link)}" target="_blank" rel="noopener">Open in Shopify ↗</a>` : ''}</div>${right || ''}</div>`;
   if (p.state === 'loading' || p.state === 'working') { card.innerHTML = head('<span class="spin"></span>', `<span class="small muted">${p.state === 'working' ? 'Converting…' : 'Reading…'}</span>`); return; }
   if (p.state === 'done') {
-    card.innerHTML = head('', '<span class="tag ok">Converted</span>') + `<div class="stack"><div>${unitsHtml(p.record.inventory)}<div class="small"><b>Pre-ordered units.</b> Now set the stock in Shopify. This number is also saved in History.</div></div>${notesHtml(p.record.notes)}</div>`;
+    card.innerHTML = head('', '<span class="tag ok">Converted</span>') + `<div class="stack"><div>${unitsHtml(p.record.inventory)}<div class="small"><b>Pre-ordered units</b> (also saved in History). ${p.record.stock.length ? 'Stock at Vancouver (Marine Drive): ' + stockText(p.record.stock) : 'Now set the stock in Shopify.'}</div></div>${notesHtml(p.record.notes)}</div>`;
     return;
   }
   if (p.state === 'error' || p.state === 'fail') {
@@ -505,12 +507,16 @@ function renderPreview(p) {
   const priceRows = plan.variants.map((v, i) => `<div class="row" style="margin-bottom:4px">${v.label ? `<span>${esc(v.label)}</span>` : ''}
       <span class="strike">${fmtMoney(v.oldPrice)}</span> → $<input class="inp money" inputmode="decimal" data-price="${i}" aria-label="New price ${esc(v.label)}" value="${esc(v.id in p.prices ? p.prices[v.id] : v.price || '')}" />
       <span class="small muted">compare-at ${v.oldCompareAtPrice ? fmtMoney(v.oldCompareAtPrice) + ' → blank' : 'blank'}</span></div>`).join('');
+  const stockRows = p.hasLocation ? plan.variants.map((v, i) => `<div class="row" style="margin-bottom:4px">${v.label ? `<span>${esc(v.label)}</span>` : ''}
+      <span>${v.oldStock == null ? 'not stocked' : esc(v.oldStock)}</span> → <input class="inp money" inputmode="numeric" placeholder="no change" data-stock="${i}" aria-label="Stock at Vancouver (Marine Drive) ${esc(v.label)}" value="${esc(p.stock[v.id] || '')}" /></div>`).join('')
+      + '<div class="small muted">Available to sell, after taking off the pre-ordered units. Blank = no change.</div>' : '<span class="muted">Location not set up</span>';
   const d = plan.description;
   card.innerHTML = head(`<input type="checkbox" aria-label="Convert ${esc(p.title)}" ${p.on ? 'checked' : ''} ${blocked ? 'disabled' : ''} />`, blocked ? '<span class="tag bad">Cannot convert</span>' : plan.warnings.length ? '<span class="tag warn">Check first</span>' : '<span class="tag ok">Ready</span>') + `
     <div class="stack">${blocked ? `<div class="bad-box">${plan.blockers.map(esc).join('<br>')}</div>` : ''}${notesHtml(plan.warnings)}</div>
     <div class="pv-body"><div><dl>
       <dt>Pre-ordered units</dt><dd>${unitsHtml(plan.inventory)}</dd>
       <dt>Price</dt><dd>${priceRows}</dd>
+      <dt>Stock at Vancouver (Marine Drive)</dt><dd>${stockRows}</dd>
       <dt>Payment option</dt><dd>${plan.option ? `delete "${esc(plan.option.name)}" <div class="small muted">keep SKU ${esc(plan.variants.map((v) => v.sku || '(none)').join(', '))}${plan.deleteVariants.length ? `; delete ${esc(plan.deleteVariants.map((v) => v.title).join(', '))}` : ''}</div>` : same}</dd>
       <dt>Sell when out of stock</dt><dd>${plan.variants.some((v) => v.oldInventoryPolicy === 'CONTINUE') ? change('on', 'off') : 'off'}</dd>
       <dt>Shipping</dt><dd>${plan.variants.some((v) => !v.oldRequiresShipping) ? change('off', 'on') : 'on'}</dd>
@@ -524,6 +530,7 @@ function renderPreview(p) {
       <div class="keep"><b>${d.status === 'removed' ? 'Will start with:' : 'Starts with:'}</b><br>${d.keptStart.length ? d.keptStart.map((t) => esc(t.length > 220 ? t.slice(0, 220) + '…' : t)).join('<br>') : '(empty)'}</div>
     </div></div>`;
   $('input[type=checkbox]', card).onchange = (e) => { p.on = e.target.checked; renderSelBar(); };
+  $$('[data-stock]', card).forEach((el) => { el.oninput = () => { p.stock[plan.variants[el.dataset.stock].id] = el.value.trim(); }; });
   $$('[data-price]', card).forEach((el) => { el.oninput = () => { p.prices[plan.variants[el.dataset.price].id] = el.value.trim(); }; });
 }
 
@@ -543,9 +550,12 @@ $('#selGo').onclick = () => {
   const list = chosen();
   const bad = list.find((p) => Object.values(p.prices).some((v) => !/^\d{1,6}(\.\d{1,2})?$/.test(v) || Number(v) <= 0));
   if (bad) { toast('Please enter a valid price: ' + bad.title, 'bad'); return; }
+  const badStock = list.find((p) => Object.values(p.stock).some((v) => v && !/^-?\d{1,5}$/.test(v)));
+  if (badStock) { toast('Stock must be a whole number: ' + badStock.title, 'bad'); return; }
+  const noStock = list.filter((p) => !Object.values(p.stock).some(Boolean)).length;
   const m = modal({
     title: `Convert ${list.length} product${list.length > 1 ? 's' : ''} to in stock?`, narrow: true,
-    body: '<div>This changes the live products in Shopify now. The products will show as sold out until you set the stock.</div>',
+    body: '<div>This changes the live products in Shopify now.</div>' + (noStock ? `<div class="note-box">${noStock} without a stock number: sold out until you set the stock in Shopify, unless there is stock already.</div>` : ''),
     foot: '<button class="btn" type="button" data-a="no">Cancel</button><button class="btn sale" type="button" data-a="yes">Convert</button>'
   });
   $('[data-a=no]', m.foot).onclick = m.close;
@@ -559,7 +569,7 @@ async function convertAll(list) {
   for (const p of list) {
     p.state = 'working'; renderPreview(p);
     try {
-      p.record = await api('convert', { productId: p.id, fingerprint: p.fingerprint, prices: p.prices });
+      p.record = await api('convert', { productId: p.id, fingerprint: p.fingerprint, stockFingerprint: p.stockFingerprint, prices: p.prices, stock: p.stock });
       p.state = p.record.status === 'DONE' ? 'done' : 'fail';
       p.error = p.record.error;
       if (p.state === 'done') ok += 1;
@@ -595,7 +605,7 @@ function renderHistory() {
     const open = !['DONE', 'UNDONE'].includes(r.status);
     return `<tr><td><a class="pname" href="${esc(adminUrl(r.productId))}" target="_blank" rel="noopener">${esc(r.title)}</a>
         ${r.error ? `<div class="err">${esc(r.error)}</div>` : ''}${r.notes.length ? `<div class="small" style="color:var(--warn)">⚠ ${r.notes.map(esc).join('<br>')}</div>` : ''}</td>
-      <td class="num"><b>${-r.inventory.total}</b><div class="psub nowrap">full ${r.inventory.full} · deposit ${r.inventory.deposit}</div></td>
+      <td class="num"><b>${-r.inventory.total}</b><div class="psub nowrap">full ${r.inventory.full} · deposit ${r.inventory.deposit}</div>${r.stock.length ? `<div class="psub">Marine Drive ${stockText(r.stock)}</div>` : ''}</td>
       <td class="num nowrap">${r.prices.map((v) => `${v.label ? esc(v.label) + ': ' : ''}${fmtMoney(v.from)} → ${fmtMoney(v.to)}`).join('<br>')}</td>
       <td><span class="tag ${kind}">${esc(r.busy ? 'Working…' : label)}</span></td>
       <td>${esc(r.by)}<div class="psub nowrap">${esc(fmtTime(r.at))}</div>${r.undoneBy ? `<div class="psub">undo: ${esc(r.undoneBy)} ${esc(fmtTime(r.undoneAt))}</div>` : ''}</td>

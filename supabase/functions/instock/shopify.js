@@ -1,5 +1,5 @@
 // Shopify calls of the In-Stock Converter, on top of the Sale Manager's client (same app and token).
-// Access scopes needed: read_products, write_products, read_inventory, read_publications, write_publications
+// Access scopes needed: read_products, write_products, read_inventory, write_inventory, read_publications, write_publications
 import { ShopifyError } from '../sale-manager/shopify.js';
 
 export const QUERIES = {
@@ -15,7 +15,7 @@ export const QUERIES = {
     }
   }`,
   publications: `query InstockPublications { publications(first: 50, catalogType: APP) { nodes { id name } } }`,
-  product: `query InstockProduct($id: ID!) {
+  product: `query InstockProduct($id: ID!, $location: ID!, $withLocation: Boolean!) {
     product(id: $id) {
       id title handle status tags templateSuffix descriptionHtml
       options { id name position values }
@@ -23,7 +23,7 @@ export const QUERIES = {
         nodes {
           id title sku barcode price compareAtPrice inventoryPolicy inventoryQuantity taxable
           selectedOptions { name value }
-          inventoryItem { requiresShipping tracked }
+          inventoryItem { id requiresShipping tracked inventoryLevel(locationId: $location) @include(if: $withLocation) { quantities(names: ["available"]) { quantity } } }
         }
         pageInfo { hasNextPage }
       }
@@ -58,7 +58,19 @@ export const QUERIES = {
   }`
 };
 
-export function instockShopify(client) {
+// Shopify requires an idempotency key on these, so a retry after a lost response is not counted twice
+const setQuantity = (key) => `mutation InstockSetQuantity($input: InventorySetQuantitiesInput!) {
+  inventorySetQuantities(input: $input) @idempotent(key: "${key}") { userErrors { field message code } }
+}`;
+const activate = (key) => `mutation InstockActivate($item: ID!, $location: ID!, $available: Int!) {
+  inventoryActivate(inventoryItemId: $item, locationId: $location, available: $available) @idempotent(key: "${key}") { userErrors { field message } }
+}`;
+QUERIES.setQuantity = setQuantity('00000000-0000-0000-0000-000000000000');
+QUERIES.activate = activate('00000000-0000-0000-0000-000000000000');
+
+// locationId: the location whose stock is shown and can be set ('' = none)
+export function instockShopify(client, locationId) {
+  const location = /^\d+$/.test(locationId || '') ? 'gid://shopify/Location/' + locationId : /^gid:\/\/shopify\/Location\/\d+$/.test(locationId || '') ? locationId : '';
   async function mutate(query, variables) {
     const data = await client.graphql(query, variables);
     const errors = (Object.values(data)[0] || {}).userErrors || [];
@@ -69,6 +81,7 @@ export function instockShopify(client) {
     image: (p.featuredMedia && p.featuredMedia.preview && p.featuredMedia.preview.image && p.featuredMedia.preview.image.url) || ''
   });
   return {
+    hasLocation: !!location,
     async search(q, after) {
       const { products } = await client.graphql(QUERIES.search, { q, after: after || null });
       return { products: products.nodes.map(summary), next: products.pageInfo.hasNextPage ? products.pageInfo.endCursor : '' };
@@ -81,12 +94,16 @@ export function instockShopify(client) {
       return (await client.graphql(QUERIES.publications)).publications.nodes;
     },
     async getProduct(id) {
-      const { product: p } = await client.graphql(QUERIES.product, { id });
+      const { product: p } = await client.graphql(QUERIES.product, { id, location: location || 'gid://shopify/Location/0', withLocation: !!location });
       if (!p) return null;
       const { variants, resourcePublicationsV2: pubs, ...rest } = p;
       return {
         ...rest,
-        variants: variants.nodes.map(({ inventoryItem, ...v }) => ({ ...v, requiresShipping: inventoryItem.requiresShipping, tracked: inventoryItem.tracked })),
+        variants: variants.nodes.map(({ inventoryItem, ...v }) => ({ 
+          ...v, inventoryItemId: inventoryItem.id, requiresShipping: inventoryItem.requiresShipping, tracked: inventoryItem.tracked,
+          // available at the location; null = not stocked there
+          locationQuantity: inventoryItem.inventoryLevel ? inventoryItem.inventoryLevel.quantities[0].quantity : null
+        })),
         moreVariants: variants.pageInfo.hasNextPage,
         publishedOn: pubs.nodes.filter((r) => r.isPublished).map((r) => r.publication.id),
         scheduledOn: pubs.nodes.filter((r) => !r.isPublished).map((r) => r.publication.id)
@@ -100,6 +117,12 @@ export function instockShopify(client) {
     updateProduct: (product) => mutate(QUERIES.updateProduct, { product }),
     publish: (id, publicationIds) => mutate(QUERIES.publish, { id, input: publicationIds.map((publicationId) => ({ publicationId })) }),
     unpublish: (id, publicationIds) => mutate(QUERIES.unpublish, { id, input: publicationIds.map((publicationId) => ({ publicationId })) }),
+    // before: the quantity seen in the preview; Shopify refuses when it changed since. null = not stocked there yet
+    setStock: (inventoryItemId, quantity, before) => (before === null
+      ? mutate(activate(crypto.randomUUID()), { item: inventoryItemId, location, available: quantity })
+      : mutate(setQuantity(crypto.randomUUID()), {
+        input: { name: 'available', reason: 'correction', quantities: [{ inventoryItemId, locationId: location, quantity, changeFromQuantity: before }] }
+      })),
     addTags: client.addTags,
     removeTags: client.removeTags
   };

@@ -7,7 +7,8 @@
 //   x-sale-user: name of the person acting (URL encoded)
 // Response: { ok: true, result } | { ok: false, error, code }
 //
-// Uses the Sale Manager's Shopify app, password and SALE_ALLOWED_ORIGINS. See INSTOCK.md.
+// Uses the Sale Manager's Shopify app, password and SALE_ALLOWED_ORIGINS, and the Receiving Tracker's
+// SHOPIFY_FROM_LOCATION_ID (Marine Drive). See INSTOCK.md.
 import postgres from 'npm:postgres@3.4.5';
 import { handle } from './core.js';
 import { shopifyFromEnv } from '../sale-manager/shopify.js';
@@ -56,7 +57,7 @@ Deno.serve(async (req) => {
 
   try {
     const result = await handle(db, fn, body.args || {}, {
-      code: req.headers.get('x-sale-code') || '', user, client: clientIp(req), shopify
+      code: req.headers.get('x-sale-code') || '', user, client: clientIp(req), shopify, locationId: Deno.env.get('SHOPIFY_FROM_LOCATION_ID') || ''
     });
     return reply({ ok: true, result }, 200, origin);
   } catch (error) {
