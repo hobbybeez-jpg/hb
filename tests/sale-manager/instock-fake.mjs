@@ -41,7 +41,12 @@ export function fakeClient(list) {
   const ops = {
     InstockScopes: () => ({ currentAppInstallation: { accessScopes: [{ handle: 'write_products' }, { handle: 'write_publications' }, { handle: 'write_inventory' }] } }),
     InstockPublications: () => ({ publications: { nodes: CHANNELS } }),
-    InstockSearch: () => ({ products: { nodes: Object.values(products).filter((p) => p.tags.includes('Pre-Order')).map(summary), pageInfo: { hasNextPage: false } } }),
+    // Pages of 2 candidates; the filtering itself is Shopify's
+    InstockSearch({ after }) {
+      const all = Object.values(products).map(summary);
+      const from = Number(after) || 0;
+      return { products: { nodes: all.slice(from, from + 2), pageInfo: { hasNextPage: from + 2 < all.length, endCursor: String(from + 2) } } };
+    },
     InstockFind: ({ identifier: i }) => ({ productByIdentifier: summary(products[i.id] || Object.values(products).find((p) => p.handle === i.handle)) || null }),
     InstockProduct({ id }) {
       const p = products[id];

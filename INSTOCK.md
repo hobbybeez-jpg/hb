@@ -13,7 +13,7 @@
 |---|---|
 | Sales channels | 全部勾選，**Shop 取消勾選** |
 | Theme template | `pre-order` 或 `backorder` → default |
-| 標題 | Backorder 商品刪除開頭的 `[Backorder]`（`[Pre-Order]` 由商店的自動化刪除） |
+| 標題 | Backorder 商品刪除開頭的 `[Backorder]`（`[Pre-Order]` 由商店的自動化刪除；tag 已經不在時由這個工具刪除） |
 | Tags | 移除 `Pre-Order` 和 `open`（不分大小寫） |
 | 商品敘述 | 預購：刪除從 Expected Release Date 到 Shipping costs will be invoiced… 的預購資訊，和下面的分隔線。**Backorder：不改** |
 | Payment Option | 刪除 deposit 款式和整個選項；保留 Pay in full 款式（SKU、條碼不變），不再顯示 Pay in full 文字 |
@@ -28,7 +28,11 @@
 ## 操作
 
 1. 貼上商品網址（Shopify 後台或 hobby-bee.com，可以多個），或用名稱／廠商／SKU／條碼搜尋；空白＝全部列出。
-   可以切換 Both／Pre-order（有 `Pre-Order` tag）／Backorder（標題有 Backorder）。標題或 template（`backorder`）符合就當作 backorder 處理。
+   可以切換 Both／Pre-order／Backorder。不列 Archived 的商品（貼網址可以）。
+   - **Backorder**：標題有 `[Backorder]`，或 template 是 `backorder`。
+   - **Pre-order**：符合任何一項就算：有 Payment Option、template 是 `pre-order`、有 `Pre-Order` tag、標題有 `[Pre-Order]`、敘述有 Pre-Order Deadline。
+     所以 tag 已經被移除的預購商品也找得到。
+   - 空白搜尋會檢查所有多款式或庫存 ≤ 0 的商品，商品多時要等一下（畫面會顯示已檢查的數量）；輸入名稱或 SKU 比較快。
 2. 勾選商品（一次最多 30 個）→ **Review changes**。
 3. 檢查預覽。**Pre-ordered units** 是總預購數量（Pay in full ＋ deposit 的庫存）。
    有黃色提醒的商品預設不勾選，確認沒問題再自己勾。

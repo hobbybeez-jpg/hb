@@ -193,7 +193,7 @@
   <section id="tab-convert">
     <div class="card">
       <b>Pre-order / backorder → in stock</b>
-      <div class="small muted">Paste product links (Shopify admin or hobby-bee.com, one or more), or search by name, vendor, SKU or barcode. Leave blank to list all.</div>
+      <div class="small muted">Paste product links (Shopify admin or hobby-bee.com, one or more), or search by name, vendor, SKU or barcode. Leave blank to list all. Archived products are not listed.</div>
       <div class="chips" id="kinds" style="margin-top:10px">
         <button class="chip active" type="button" data-kind="">Both</button>
         <button class="chip" type="button" data-kind="preorder">Pre-order</button>
@@ -398,22 +398,30 @@ $$('#kinds .chip').forEach((b) => { b.onclick = () => {
   if (!/https?:\/\//i.test($('#q').value)) search(false);
 }; });
 async function search(openAll) {
-  if (state.busy) return;
+  if (state.busy || $('#btnSearch').disabled) return;
   state.query = $('#q').value.trim();
   const isLinks = /https?:\/\//i.test(state.query);
   $('#searchMsg').innerHTML = '<span class="spin"></span> Searching…';
   $('#btnSearch').disabled = true;
+  $$('#kinds .chip').forEach((b) => { b.disabled = true; });
   try {
     const r = await api('search', { text: state.query, kind: state.kind });
+    // Pre-orders can be far apart in the list: read on until the first page is full
+    while (r.next && r.products.length < 50) {
+      $('#searchMsg').innerHTML = `<span class="spin"></span> Searching… ${r.checked} products checked, ${r.products.length} found`;
+      const m = await api('search', { text: state.query, kind: state.kind, after: r.next });
+      const have = new Set(r.products.map((p) => p.id));
+      r.products.push(...m.products.filter((p) => !have.has(p.id))); r.checked += m.checked; r.next = m.next;
+    }
     state.shownKind = state.kind; state.products = r.products; state.next = r.next; state.previews = [];
     state.selected = new Set(isLinks ? r.products.map((p) => p.id) : []);
     const missing = r.notFound || [];
-    $('#searchMsg').innerHTML = missing.length ? `<div class="bad-box">Not found: ${missing.map(esc).join('<br>')}</div>` : (r.products.length ? '' : 'No products found.');
+    $('#searchMsg').innerHTML = missing.length ? `<div class="bad-box">Not found: ${missing.map(esc).join('<br>')}</div>` : (r.products.length ? '' : 'No pre-order or backorder products found.');
     renderResults(); renderPreviews();
     if (openAll && isLinks && r.products.length) await review();
   } catch (e) {
     $('#searchMsg').innerHTML = `<span class="err">${esc(e.message)}</span>`;
-  } finally { $('#btnSearch').disabled = false; }
+  } finally { $('#btnSearch').disabled = false; $$('#kinds .chip').forEach((b) => { b.disabled = false; }); }
 }
 $('#searchForm').onsubmit = (e) => { e.preventDefault(); search(false); };
 $('#q').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); search(false); } });
@@ -426,7 +434,7 @@ function renderResults() {
       <tr class="click ${state.selected.has(p.id) ? 'sel' : ''}" data-id="${esc(p.id)}">
         <td class="ck"><input type="checkbox" aria-label="Select ${esc(p.title)}" ${state.selected.has(p.id) ? 'checked' : ''} /></td>
         <td style="width:52px;padding-right:0">${p.image ? `<img class="thumb" loading="lazy" alt="" src="${esc(p.image)}" />` : '<span class="thumb"></span>'}</td>
-        <td><div class="pname">${esc(p.title)}</div>${p.status !== 'ACTIVE' ? `<span class="tag">${esc(p.status.toLowerCase())}</span>` : ''}</td>
+        <td><div class="pname">${esc(p.title)}</div>${p.kind ? `<span class="tag info">${p.kind === 'backorder' ? 'Backorder' : 'Pre-order'}</span> ` : ''}${p.status !== 'ACTIVE' ? `<span class="tag">${esc(p.status.toLowerCase())}</span>` : ''}</td>
         <td class="hide-sm">${esc(p.vendor)}</td><td class="num">${esc(p.totalInventory)}</td></tr>`).join('')}</tbody></table></div>
     ${state.next ? '<div style="text-align:center;margin-top:12px"><button class="btn" type="button" id="btnMore">Load more</button></div>' : ''}`;
   $$('tr.click', box).forEach((tr) => {
@@ -528,7 +536,7 @@ function renderPreview(p) {
   card.innerHTML = head(`<input type="checkbox" aria-label="Convert ${esc(p.title)}" ${p.on ? 'checked' : ''} ${blocked ? 'disabled' : ''} />`, blocked ? '<span class="tag bad">Cannot convert</span>' : plan.warnings.length ? '<span class="tag warn">Check first</span>' : '<span class="tag ok">Ready</span>') + `
     <div class="stack">${blocked ? `<div class="bad-box">${plan.blockers.map(esc).join('<br>')}</div>` : ''}${notesHtml(plan.warnings)}</div>
     <div class="pv-body"><div><dl>
-      ${plan.newTitle ? `<dt>Title</dt><dd>${esc(plan.newTitle)}<div class="small muted">[Backorder] removed</div></dd>` : ''}
+      ${plan.newTitle ? `<dt>Title</dt><dd>${esc(plan.newTitle)}<div class="small muted">${plan.kind === 'backorder' ? '[Backorder]' : '[Pre-Order]'} removed</div></dd>` : ''}
       <dt>${unitsLabel(plan.kind)}</dt><dd>${unitsHtml(plan.inventory)}</dd>
       <dt>Price</dt><dd>${priceRows}</dd>
       <dt>Stock at Vancouver (Marine Drive)</dt><dd>${stockRows}</dd>

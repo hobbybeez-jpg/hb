@@ -6,6 +6,7 @@ const FULL = /\bpay\s+in\s+full\b/i;
 const DEPOSIT = /\bdeposit\b/i;
 const PREORDER_TEMPLATE = /pre[-_]?order|back[-_]?order/i;
 const BACKORDER_TEMPLATE = /back[-_]?order/i;
+const PREORDER_TITLE = /^\s*\[\s*pre[-\s]?order\s*\]\s*/i;
 const BACKORDER_TITLE = /^\s*\[\s*back[-\s]?order\s*\]\s*/i;
 
 // ---------- description ----------
@@ -153,6 +154,19 @@ export function money(value) {
 const optionValue = (variant, name) => (variant.selectedOptions.find((o) => o.name === name) || {}).value || '';
 const otherOptions = (variant, name) => JSON.stringify(variant.selectedOptions.filter((o) => o.name !== name).map((o) => [o.name, o.value]));
 
+const paymentOption = (product) => product.options.find((o) => o.values.some((v) => FULL.test(v) || DEPOSIT.test(v))) || null;
+const isPreorderTag = (t) => t.trim().toLowerCase() === 'pre-order';
+
+// 'backorder', 'preorder' or '' (neither). The tag and the title alone are not enough: some pre-orders lost their
+// Pre-Order tag, and with it [Pre-Order] in the title
+export function kindOf(product) {
+  const template = product.templateSuffix || '';
+  if (BACKORDER_TITLE.test(product.title) || BACKORDER_TEMPLATE.test(template)) return 'backorder';
+  if (product.tags.some(isPreorderTag) || PREORDER_TITLE.test(product.title) || PREORDER_TEMPLATE.test(template)
+    || paymentOption(product) || /pre-?order\s+deadline\s*:/i.test(product.descriptionHtml || '')) return 'preorder';
+  return '';
+}
+
 // product: from getProduct(). publications: [{ id, name }]. prices: { [variantId]: price typed by the user }
 // stock: { [variantId]: available quantity typed by the user for the Marine Drive location } (blank = no change)
 // `blockers` stop the conversion; `warnings` need a look first.
@@ -162,8 +176,8 @@ export function planConversion(product, publications, prices, stock) {
   const typed = prices || {};
   const typedStock = stock || {};
   // A backorder product keeps its description, and [Backorder] is taken off its title here
-  // ([Pre-Order] is taken off by an automation in the store when the tag goes)
-  const backorder = BACKORDER_TITLE.test(product.title) || BACKORDER_TEMPLATE.test(product.templateSuffix || '');
+  // ([Pre-Order] is taken off by an automation in the store when the tag goes, so only without the tag it is done here)
+  const backorder = kindOf(product) === 'backorder';
   let description = cleanDescription(product.descriptionHtml);
   if (backorder) {
     const found = [...description.removed, ...description.left];
@@ -171,11 +185,12 @@ export function planConversion(product, publications, prices, stock) {
     const kept = description.status === 'removed' ? description.removed.concat(description.keptStart).slice(0, 3) : description.keptStart;
     description = { ...description, status: 'skipped', removed: [], left: found, keptStart: kept, regularPrice: null };
   }
-  const newTitle = BACKORDER_TITLE.test(product.title) ? product.title.replace(BACKORDER_TITLE, '').trim() : null;
-  if (newTitle === '') blockers.push('The product title is only "[Backorder]". Please fix it in Shopify.');
+  const prefix = BACKORDER_TITLE.test(product.title) ? BACKORDER_TITLE : PREORDER_TITLE.test(product.title) && !product.tags.some(isPreorderTag) ? PREORDER_TITLE : null;
+  const newTitle = prefix ? product.title.replace(prefix, '').trim() : null;
+  if (newTitle === '') blockers.push('The product title has no name after the [ ] part. Please fix it in Shopify.');
 
   // Payment Option: keep "Pay in full", delete the deposit
-  const option = product.options.find((o) => o.values.some((v) => FULL.test(v) || DEPOSIT.test(v))) || null;
+  const option = paymentOption(product);
   let keep = product.variants;
   let drop = [];
   if (option) {
@@ -241,7 +256,7 @@ export function planConversion(product, publications, prices, stock) {
   if (!publications.some(isShop)) warnings.push('No sales channel named "Shop" was found, so every channel will be ticked.');
   if (product.status !== 'ACTIVE') warnings.push(`Product status is ${product.status.toLowerCase()}. It will not be changed, and customers cannot see the product until it is active.`);
 
-  if (!backorder && !option && !removeTags.length && !resetTemplate && description.status === 'none') blockers.push('This does not look like a pre-order or backorder product (no payment option, tag, template, [Backorder] title or pre-order text).');
+  if (!backorder && !option && !newTitle && !removeTags.length && !resetTemplate && description.status === 'none') blockers.push('This does not look like a pre-order or backorder product (no payment option, tag, template, [Backorder] title or pre-order text).');
 
   return {
     blockers, warnings, variants, inventory,

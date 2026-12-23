@@ -14,6 +14,9 @@ import { instockShopify } from './shopify.js';
 // A product being changed is held for this long (a crashed request frees it after that)
 const CLAIM_MINUTES = 3;
 const MAX_LINKS = 30;
+// One search request reads candidates until it has this many products or has used this much time; the page asks on
+const SEARCH_RESULTS = 50;
+const SEARCH_MS = 8000;
 
 export async function handle(db, fn, args, ctx) {
   const action = Object.prototype.hasOwnProperty.call(ACTIONS, fn) ? ACTIONS[fn] : null;
@@ -70,11 +73,14 @@ export function parseLinks(text) {
   });
 }
 
-// Pre-order / backorder products that contain every word (title, vendor, …, SKU or barcode)
-const KINDS = { preorder: 'tag:"Pre-Order"', backorder: 'title:backorder*' };
-export function searchQuery(text, kind) {
+// Candidates in Shopify; kindOf() then decides. With words: every product that contains them all (title, vendor, …,
+// SKU or barcode). Without: products with a pre-order tag / backorder title, with more than one variant (Payment Option),
+// or with no stock (pre-orders and backorders are 0 or below; their theme template cannot be searched)
+export function searchQuery(text) {
   const words = (String(text || '').match(/[\p{L}\p{N}]+/gu) || []).filter((w) => !/^(and|or|not)$/i.test(w)).slice(0, 8);
-  return [KINDS[kind] || `(${KINDS.preorder} OR ${KINDS.backorder})`, ...words.map((w) => `(${w}* OR sku:${w}* OR barcode:${w}*)`)].join(' AND ');
+  return ['status:active,draft', ...(words.length
+    ? words.map((w) => `(${w}* OR sku:${w}* OR barcode:${w}*)`)
+    : ['(tag:"Pre-Order" OR title:backorder* OR has_only_default_variant:false OR inventory_total:<=0)'])].join(' AND ');
 }
 
 // ---------- the work in Shopify ----------
@@ -247,7 +253,18 @@ const ACTIONS = {
   async search(db, { text, after, kind }, ctx) {
     const api = shopifyOf(ctx);
     const links = parseLinks(text);
-    if (!links) return api.search(searchQuery(text, kind), after ? String(after) : '');
+    if (!links) {
+      const query = searchQuery(text);
+      const until = Date.now() + SEARCH_MS;
+      const out = { products: [], next: after ? String(after) : '', checked: 0 };
+      do {
+        const page = await api.search(query, out.next);
+        out.products.push(...page.products.filter((p) => p.kind && (!kind || p.kind === kind)));
+        out.checked += page.products.length;
+        out.next = page.next;
+      } while (out.next && out.products.length < SEARCH_RESULTS && Date.now() < until);
+      return out;
+    }
     if (links.length > MAX_LINKS) throw new UserError(`At most ${MAX_LINKS} links at a time.`);
     const found = await Promise.all(links.map(async (l) => ({ ...l, product: l.identifier ? await api.find(l.identifier) : null })));
     const byId = new Map(found.filter((f) => f.product).map((f) => [f.product.id, f.product]));
