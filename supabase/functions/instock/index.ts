@@ -1,4 +1,4 @@
-// In-Stock Converter Edge Function: turns pre-order products into in-stock products
+// In-Stock Converter Edge Function: turns pre-order and backorder products into in-stock products
 //
 // POST /functions/v1/instock   body: { "fn": "<name>", "args": { ... } }
 // Headers:

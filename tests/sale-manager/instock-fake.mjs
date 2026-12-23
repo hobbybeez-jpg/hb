@@ -23,6 +23,15 @@ export function preorder(n, extra) {
   };
 }
 
+export function backorder(n, extra) {
+  const p = preorder(n, {
+    title: `[Backorder] Figure ${n}`, templateSuffix: 'backorder', tags: ['Warhammer', '1/18'], descriptionHtml: '<hr><p>The figure.</p>',
+    options: [{ id: 'gid://shopify/ProductOption/' + n, name: 'Title', position: 1, values: ['Default Title'] }], ...extra
+  });
+  p.variants = [{ ...p.variants[0], title: 'Default Title', price: '79.99', compareAtPrice: null, selectedOptions: [{ name: 'Title', value: 'Default Title' }] }];
+  return p;
+}
+
 export function fakeClient(list) {
   const products = Object.fromEntries(list.map((p) => [p.id, p]));
   const calls = [];
@@ -54,9 +63,9 @@ export function fakeClient(list) {
       v.inventoryQuantity += q.quantity - level.quantity;
       level.quantity = q.quantity;
     },
-    InstockActivate({ item, available }) {
+    InstockActivate({ item, location, available }) {
       const v = Object.values(products).flatMap((p) => p.variants).find((x) => x.inventoryItem.id === item);
-      v.inventoryItem.inventoryLevel = { quantities: [{ quantity: available }] };
+      v.inventoryItem[location.endsWith('/666') ? 'renfrew' : 'inventoryLevel'] = { quantities: [{ quantity: available }] };
     },
     InstockVariantsDelete({ productId, ids }) { const p = products[productId]; p.variants = p.variants.filter((v) => !ids.includes(v.id)); },
     InstockOptionDelete({ productId, options }) {

@@ -1,6 +1,6 @@
-# 預購轉現貨（In-Stock Converter）
+# 預購／Backorder 轉現貨（In-Stock Converter）
 
-把 Shopify 的預購商品改成現貨商品：先預覽、確認後一次改好，每次都有備份，可以還原。
+把 Shopify 的預購或 backorder 商品改成現貨商品：先預覽、確認後一次改好，每次都有備份，可以還原。
 
 - 網址：`/instock`（Netlify，檔案 `instock.html`）
 - 後端：Supabase Edge Function `instock`（`supabase/functions/instock/`）
@@ -12,21 +12,23 @@
 | 項目 | 改成 |
 |---|---|
 | Sales channels | 全部勾選，**Shop 取消勾選** |
-| Theme template | `pre-order` → default |
+| Theme template | `pre-order` 或 `backorder` → default |
+| 標題 | Backorder 商品刪除開頭的 `[Backorder]`（`[Pre-Order]` 由商店的自動化刪除） |
 | Tags | 移除 `Pre-Order` 和 `open`（不分大小寫） |
-| 商品敘述 | 刪除從 Expected Release Date 到 Shipping costs will be invoiced… 的預購資訊，和下面的分隔線 |
+| 商品敘述 | 預購：刪除從 Expected Release Date 到 Shipping costs will be invoiced… 的預購資訊，和下面的分隔線。**Backorder：不改** |
 | Payment Option | 刪除 deposit 款式和整個選項；保留 Pay in full 款式（SKU、條碼不變），不再顯示 Pay in full 文字 |
 | 價格 | 預設為敘述裡的 Regular Price（沒有時用 compare-at price），預覽時可以手動改；compare-at 清空 |
 | Vancouver (Marine Drive) 庫存 | 預覽時填的數字；留空＝不改 |
-| Vancouver (Renfrew) 庫存 | 負數（記在 Renfrew 的預購）→ 0；0 或正數不改 |
+| Vancouver (Renfrew) 庫存 | 負數（記在 Renfrew 的預購）→ 0；0 或正數不改。沒有勾選這個 location 時自動勾選（庫存 0）；Renfrew (Pick-up) 不會動 |
 | Sell when out of stock | 取消勾選 |
 | Shipping | 勾選 |
 
-**不會改**：其他地點的庫存、標題（`[Pre-Order]` 由商店原本的自動化在移除 tag 時刪除）、商品狀態（Draft／Active）。
+**不會改**：其他地點的庫存、商品狀態（Draft／Active）。
 
 ## 操作
 
-1. 貼上商品網址（Shopify 後台或 hobby-bee.com，可以多個），或用名稱／廠商／SKU／條碼搜尋；空白＝列出所有有 `Pre-Order` tag 的商品。
+1. 貼上商品網址（Shopify 後台或 hobby-bee.com，可以多個），或用名稱／廠商／SKU／條碼搜尋；空白＝全部列出。
+   可以切換 Both／Pre-order（有 `Pre-Order` tag）／Backorder（標題有 Backorder）。標題或 template（`backorder`）符合就當作 backorder 處理。
 2. 勾選商品（一次最多 30 個）→ **Review changes**。
 3. 檢查預覽。**Pre-ordered units** 是總預購數量（Pay in full ＋ deposit 的庫存）。
    有黃色提醒的商品預設不勾選，確認沒問題再自己勾。
@@ -41,6 +43,7 @@
 
 - **敘述認不出來**（找不到開頭或結尾、預購資訊中間夾了黑字或圖片）：不會動敘述，其他項目照改，敘述請到 Shopify 手動刪。
 - **價格**：敘述裡的 Regular Price 和 compare-at 不一樣時用 Regular Price 並提醒；兩個都沒有時提醒你自己填。
+  Backorder 維持目前的價格；有 compare-at 時改用 compare-at 並提醒。
 - **不能轉換**：Payment Option 有不認識的值、deposit 款式沒有對應的 Pay in full 款式、款式超過 100 個。
 - 預覽後如果有人在 Shopify 改過商品，會要求重新預覽（庫存變動不算）。
 
