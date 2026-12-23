@@ -12,7 +12,7 @@ export const CHANNELS = ['Online Store', 'Point of Sale', 'Shop', 'Google & YouT
 export function preorder(n, extra) {
   const variant = (k, value, price, compareAtPrice, qty) => ({
     id: V + n + k, title: value, sku: 'JT' + n, barcode: '69' + n, price, compareAtPrice, inventoryPolicy: 'CONTINUE', inventoryQuantity: qty, taxable: true,
-    selectedOptions: [{ name: 'Payment Option', value }], inventoryItem: { requiresShipping: false, tracked: true }
+    selectedOptions: [{ name: 'Payment Option', value }], inventoryItem: { id: 'gid://shopify/InventoryItem/' + n + k, requiresShipping: false, tracked: true, inventoryLevel: { quantities: [{ quantity: qty }] } }
   });
   return {
     id: P + n, title: `[Pre-Order] Figure ${n}`, handle: 'figure-' + n, vendor: 'Joy Toy', status: 'ACTIVE', tags: ['open', 'Pre-Order', 'Warhammer'],
@@ -30,7 +30,7 @@ export function fakeClient(list) {
   let nextId = 900;
   const summary = (p) => p && { ...p, totalInventory: p.variants.reduce((n, v) => n + v.inventoryQuantity, 0), featuredMedia: null };
   const ops = {
-    InstockScopes: () => ({ currentAppInstallation: { accessScopes: [{ handle: 'write_products' }, { handle: 'write_publications' }] } }),
+    InstockScopes: () => ({ currentAppInstallation: { accessScopes: [{ handle: 'write_products' }, { handle: 'write_publications' }, { handle: 'write_inventory' }] } }),
     InstockPublications: () => ({ publications: { nodes: CHANNELS } }),
     InstockSearch: () => ({ products: { nodes: Object.values(products).filter((p) => p.tags.includes('Pre-Order')).map(summary), pageInfo: { hasNextPage: false } } }),
     InstockFind: ({ identifier: i }) => ({ productByIdentifier: summary(products[i.id] || Object.values(products).find((p) => p.handle === i.handle)) || null }),
@@ -45,6 +45,18 @@ export function fakeClient(list) {
         const v = products[productId].variants.find((x) => x.id === u.id);
         Object.assign(v, u); Object.assign(v.inventoryItem, inventoryItem);
       }
+    },
+    InstockSetQuantity({ input }) {
+      const q = input.quantities[0];
+      const v = Object.values(products).flatMap((p) => p.variants).find((x) => x.inventoryItem.id === q.inventoryItemId);
+      const level = v.inventoryItem.inventoryLevel.quantities[0];
+      if (level.quantity !== q.changeFromQuantity) return 'stale quantity';
+      v.inventoryQuantity += q.quantity - level.quantity;
+      level.quantity = q.quantity;
+    },
+    InstockActivate({ item, available }) {
+      const v = Object.values(products).flatMap((p) => p.variants).find((x) => x.inventoryItem.id === item);
+      v.inventoryItem.inventoryLevel = { quantities: [{ quantity: available }] };
     },
     InstockVariantsDelete({ productId, ids }) { const p = products[productId]; p.variants = p.variants.filter((v) => !ids.includes(v.id)); },
     InstockOptionDelete({ productId, options }) {
@@ -67,7 +79,7 @@ export function fakeClient(list) {
     },
     InstockVariantsCreate({ productId, variants }) {
       for (const { optionValues, inventoryItem: { sku, ...item }, ...v } of variants) {
-        products[productId].variants.push({ id: V + nextId++, title: optionValues.map((o) => o.name).join(' / '), sku, inventoryQuantity: 0, ...v, selectedOptions: optionValues.map((o) => ({ name: o.optionName, value: o.name })), inventoryItem: item });
+        products[productId].variants.push({ id: V + nextId++, title: optionValues.map((o) => o.name).join(' / '), sku, inventoryQuantity: 0, ...v, selectedOptions: optionValues.map((o) => ({ name: o.optionName, value: o.name })), inventoryItem: { id: 'gid://shopify/InventoryItem/' + nextId++, ...item, inventoryLevel: null } });
       }
     },
     InstockProductUpdate({ product: { id, ...u } }) {

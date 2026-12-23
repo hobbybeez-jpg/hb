@@ -8,7 +8,7 @@
 // and the same staff password, lockout and Shopify app.
 
 import { UserError, checkAccess, cleanText, recordFailure, requireShopify, requireUser, setting, shopifyMessage, wholeNumber } from '../sale-manager/core.js';
-import { fingerprintSource, planConversion, verifyConversion } from './rules.js';
+import { fingerprintSource, planConversion, stockSource, verifyConversion } from './rules.js';
 import { instockShopify } from './shopify.js';
 
 // A product being changed is held for this long (a crashed request frees it after that)
@@ -19,7 +19,7 @@ export async function handle(db, fn, args, ctx) {
   const action = Object.prototype.hasOwnProperty.call(ACTIONS, fn) ? ACTIONS[fn] : null;
   if (!action) throw new UserError('Unknown action: ' + fn);
   const context = {
-    code: String(ctx.code || ''), user: cleanText(ctx.user, 40), client: cleanText(ctx.client, 64), shopify: ctx.shopify || null
+    code: String(ctx.code || ''), user: cleanText(ctx.user, 40), client: cleanText(ctx.client, 64), shopify: ctx.shopify || null, locationId: String(ctx.locationId || '').trim()
   };
   try {
     await db.transaction(async (tx) => {
@@ -36,7 +36,7 @@ export async function handle(db, fn, args, ctx) {
 }
 
 function shopifyOf(ctx) {
-  return instockShopify(requireShopify(ctx));
+  return instockShopify(requireShopify(ctx), ctx.locationId);
 }
 
 function productGid(value) {
@@ -110,6 +110,10 @@ async function applyConversion(api, product, plan) {
   if (Object.keys(update).length > 1) await api.updateProduct(update);
   await setChannels(api, product.id, plan.publish, plan.unpublish, notes);
   if (plan.removeTags.length) await api.removeTags(product.id, plan.removeTags);
+  // Last, so a conversion that stopped half way never leaves stock for sale
+  for (const v of plan.variants.filter((x) => x.stock != null)) {
+    try { await api.setStock(v.inventoryItemId, v.stock, v.oldStock); } catch (e) { notes.push(`Could not set the stock: ${shopifyMessage(e)}`); }
+  }
   const after = await api.getProduct(product.id);
   if (!after) throw new UserError('This product is not in Shopify anymore.');
   return { notes: [...new Set([...notes, ...verifyConversion(after, plan)])], after };
@@ -143,6 +147,9 @@ async function applyUndo(api, product, before, plan, afterHtml) {
     }
     if (deleted.length) notes.push(`Stock of the deposit variant was ${deleted.reduce((n, v) => n + (Number(v.inventoryQuantity) || 0), 0)} before. Please enter it in Shopify.`);
   }
+  for (const v of kept.filter((x) => x.stock != null)) {
+    notes.push(`Stock at Marine Drive${v.label ? ` (${v.label})` : ''} was set to ${v.stock} by the conversion (${v.oldStock == null ? 'not stocked' : v.oldStock} before). It was not changed back.`);
+  }
   await api.updateVariants(product.id, kept.map((v) => ({
     id: v.id, price: v.oldPrice, compareAtPrice: v.oldCompareAtPrice, inventoryPolicy: v.oldInventoryPolicy, inventoryItem: { requiresShipping: v.oldRequiresShipping }
   })));
@@ -168,6 +175,7 @@ function recordOut(r) {
   return {
     id: Number(r.id), productId: r.product_id, title: r.title, status: r.status, notes: r.notes || [], error: r.error || '', busy: !!r.busy,
     inventory: r.plan.inventory, prices: r.plan.variants.map((v) => ({ label: v.label, from: v.oldPrice, to: v.price })),
+    stock: r.plan.variants.filter((v) => v.stock != null).map((v) => ({ label: v.label, from: v.oldStock, to: v.stock })),
     by: r.by_name || '', at: r.created_at, finishedAt: r.finished_at, undoneBy: r.undone_by || '', undoneAt: r.undone_at
   };
 }
@@ -217,8 +225,9 @@ const ACTIONS = {
       ctx.shopify.graphql('query InstockScopes { currentAppInstallation { accessScopes { handle } } }')
     ]);
     const have = scopes.currentAppInstallation.accessScopes.map((s) => s.handle);
-    const missing = ['write_products', 'write_publications'].filter((s) => !have.includes(s));
+    const missing = ['write_products', 'write_publications', 'write_inventory'].filter((s) => !have.includes(s));
     if (missing.length) throw new UserError(`The Shopify app is missing these access scopes: ${missing.join(', ')}.`);
+    if (!api.hasLocation) throw new UserError('The secret SHOPIFY_FROM_LOCATION_ID (Marine Drive location ID) is missing in Supabase.');
     return { channels: publications.map((p) => p.name) };
   },
 
@@ -233,20 +242,25 @@ const ACTIONS = {
   },
 
   async preview(db, { productId }, ctx) {
-    const { product, publications } = await readProduct(shopifyOf(ctx), productGid(productId));
+    const api = shopifyOf(ctx);
+    const { product, publications } = await readProduct(api, productGid(productId));
     const { descriptionHtml, ...plan } = planConversion(product, publications);
-    return { id: product.id, title: product.title, status: product.status, fingerprint: await sha256(fingerprintSource(product, publications)), plan };
+    return { id: product.id, title: product.title, status: product.status, fingerprint: await sha256(fingerprintSource(product, publications)), stockFingerprint: await sha256(stockSource(product)), hasLocation: api.hasLocation, plan };
   },
 
-  async convert(db, { productId, fingerprint, prices }, ctx) {
+  async convert(db, { productId, fingerprint, stockFingerprint, prices, stock }, ctx) {
     const user = requireUser(ctx);
     const api = shopifyOf(ctx);
     const { product, publications } = await readProduct(api, productGid(productId));
     if (await sha256(fingerprintSource(product, publications)) !== fingerprint) {
       throw new UserError('This product was changed in Shopify after the preview. Please review it again.', 'CHANGED');
     }
-    const plan = planConversion(product, publications, prices && typeof prices === 'object' ? prices : {});
+    const plan = planConversion(product, publications, prices && typeof prices === 'object' ? prices : {}, stock && typeof stock === 'object' ? stock : {});
     if (plan.blockers.length) throw new UserError(plan.blockers.join(' '));
+    if (plan.variants.some((v) => v.stock != null)) {
+      if (!api.hasLocation) throw new UserError('The Marine Drive location is not set up, so the stock cannot be set. Leave it blank.');
+      if (await sha256(stockSource(product)) !== stockFingerprint) throw new UserError('The stock changed after the preview (maybe a new order). Please review it again.', 'CHANGED');
+    }
     const id = await db.transaction(async (tx) => {
       const rows = await tx.query(
         `insert into sale.conversions (product_id, title, status, before, plan, by_name, attempt_at)

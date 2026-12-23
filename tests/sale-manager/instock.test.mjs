@@ -61,8 +61,11 @@ async function world(list = [preorder(1)], { password = true } = {}) {
   if (password) await pg.exec("insert into sale.settings (key, value) values ('pw_access', extensions.crypt('staff-pw', extensions.gen_salt('bf', 4)))");
   const db = { transaction: (fn) => pg.transaction((tx) => fn({ query: async (text, params) => (await tx.query(text, params || [])).rows })) };
   const shopify = fakeClient(list);
-  const call = (fn, args, extra) => handle(db, fn, args || {}, { code: 'staff-pw', user: 'Amy', client: '1.2.3.4', shopify, ...extra });
-  const convert = async (prices, id = P1) => call('convert', { productId: id, fingerprint: (await call('preview', { productId: id })).fingerprint, prices });
+  const call = (fn, args, extra) => handle(db, fn, args || {}, { code: 'staff-pw', user: 'Amy', client: '1.2.3.4', shopify, locationId: '555', ...extra });
+  const convert = async (prices, id = P1, stock) => {
+    const { fingerprint, stockFingerprint } = await call('preview', { productId: id });
+    return call('convert', { productId: id, fingerprint, stockFingerprint, prices, stock });
+  };
   return { pg, shopify, call, convert, product: shopify.products[P1] };
 }
 
@@ -93,29 +96,56 @@ test('轉現貨：全部項目，再還原', async () => {
   const back = shopify.products[P1];
   assert.deepEqual([back.title, back.descriptionHtml, back.templateSuffix, [...back.tags].sort(), [...back.published].sort()],
     [original.title, original.descriptionHtml, 'pre-order', [...original.tags].sort(), original.published]);
-  const shape = (x) => x.variants.map((y) => [y.selectedOptions, y.sku, y.barcode, y.price, y.compareAtPrice, y.inventoryPolicy, y.inventoryItem]);
+  const shape = (x) => x.variants.map((y) => [y.selectedOptions, y.sku, y.barcode, y.price, y.compareAtPrice, y.inventoryPolicy, y.inventoryItem.requiresShipping, y.inventoryItem.tracked]);
   assert.deepEqual(shape(back), shape(original));
   await assert.rejects(call('undo', { id: r.id }), /already undone/);
   assert.equal((await convert()).status, 'DONE');                      // can be converted again
   assert.equal((await call('history')).records.length, 2);
 });
 
-test('價格：手動輸入、不一致要提醒、沒有 compare-at 用敘述的 Regular Price', async () => {
+test('價格：預設 Regular Price、不一致要提醒、可以手動輸入', async () => {
   const mismatch = preorder(1);
   mismatch.variants[0].compareAtPrice = '95.99';
   const none = preorder(2);
   none.variants[0].compareAtPrice = null;
   const { call, convert, shopify } = await world([mismatch, none]);
   const a = await call('preview', { productId: P1 });
-  assert.equal(a.plan.variants[0].price, '95.99');
-  assert.match(a.plan.warnings.join(), /95\.99.*89\.99/);
+  assert.equal(a.plan.variants[0].price, '89.99');
+  assert.match(a.plan.warnings.join(), /89\.99.*95\.99/);
   const b = await call('preview', { productId: '2' });
   assert.equal(b.plan.variants[0].price, '89.99');
-  assert.equal(b.plan.warnings.length, 1);
+  assert.equal(b.plan.warnings.length, 0);
   const id = mismatch.variants[0].id;
   await assert.rejects(convert({ [id]: 'abc' }), /valid price/);
   await convert({ [id]: '92.5' });
   assert.equal(shopify.products[P1].variants[0].price, '92.50');
+});
+
+test('Marine Drive 庫存：填了才改、變動要重新確認、失敗只提醒', async () => {
+  const { call, convert, shopify } = await world([preorder(1), preorder(2), preorder(3)]);
+  const v = (n) => shopify.products['gid://shopify/Product/' + n].variants[0];
+  const qty = (n) => v(n).inventoryItem.inventoryLevel.quantities[0].quantity;
+  await assert.rejects(convert({}, P1, { [v(1).id]: '1.5' }), /whole number/);
+  const r = await convert({}, P1, { [v(1).id]: '3' });
+  assert.deepEqual([r.status, r.notes, r.stock, qty(1)], ['DONE', [], [{ label: '', from: -5, to: 3 }], 3]);
+  assert.equal(shopify.calls.findLast(([name]) => !['InstockProduct', 'InstockPublications'].includes(name))[0], 'InstockSetQuantity');   // the last change
+  assert.match((await call('undo', { id: r.id })).notes.join(), /set to 3 .*-5 before/);
+  assert.equal(qty(1), 3);
+
+  // a new order after the preview
+  const { fingerprint, stockFingerprint } = await call('preview', { productId: '2' });
+  v(2).inventoryQuantity = -6;
+  await assert.rejects(call('convert', { productId: '2', fingerprint, stockFingerprint, stock: { [v(2).id]: '0' } }), /stock changed/);
+  shopify.fail.InstockSetQuantity = 'Shopify: no access';
+  const failed = await convert({}, '2', { [v(2).id]: '0' });
+  assert.equal(failed.status, 'DONE');
+  assert.match(failed.notes.join(), /Could not set the stock.*not 0/);
+  assert.equal(qty(2), -5);
+
+  // not stocked at the location yet; 0 is a number, not blank
+  v(3).inventoryItem.inventoryLevel = null;
+  assert.deepEqual((await convert({}, '3', { [v(3).id]: '0' })).notes, []);
+  assert.equal(qty(3), 0);
 });
 
 test('還有其他選項（尺寸）時保留；款式不對應時不能轉', async () => {
