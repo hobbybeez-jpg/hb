@@ -1,0 +1,71 @@
+# 預購轉現貨（In-Stock Converter）
+
+把 Shopify 的預購商品改成現貨商品：先預覽、確認後一次改好，每次都有備份，可以還原。
+
+- 網址：`/instock`（Netlify，檔案 `instock.html`）
+- 後端：Supabase Edge Function `instock`（`supabase/functions/instock/`）
+- 資料：`sale.conversions`（`supabase/migrations/20261223000001_instock.sql`）
+- 和 Sale Manager 共用 Shopify app、員工密碼和輸錯鎖定。介面是英文，本文件為中文說明。
+
+## 會改什麼
+
+| 項目 | 改成 |
+|---|---|
+| Sales channels | 全部勾選，**Shop 取消勾選** |
+| Theme template | `pre-order` → default |
+| Tags | 移除 `Pre-Order` 和 `open`（不分大小寫） |
+| 商品敘述 | 刪除從 Expected Release Date 到 Shipping costs will be invoiced… 的預購資訊，和下面的分隔線 |
+| Payment Option | 刪除 deposit 款式和整個選項；保留 Pay in full 款式（SKU、條碼不變），不再顯示 Pay in full 文字 |
+| 價格 | 改回原價（compare-at price），compare-at 清空；預覽時可以手動改 |
+| Sell when out of stock | 取消勾選 |
+| Shipping | 勾選 |
+
+**不會改**：庫存數量、標題（`[Pre-Order]` 由商店原本的自動化在移除 tag 時刪除）、商品狀態（Draft／Active）。
+
+## 操作
+
+1. 貼上商品網址（Shopify 後台或 hobby-bee.com，可以多個），或用名稱／廠商／SKU／條碼搜尋；空白＝列出所有有 `Pre-Order` tag 的商品。
+2. 勾選商品（一次最多 30 個）→ **Review changes**。
+3. 檢查預覽。**Pre-ordered units** 是總預購數量（Pay in full ＋ deposit 的庫存）。
+   有黃色提醒的商品預設不勾選，確認沒問題再自己勾。
+4. **Convert to in stock…** → 確認。
+5. 到 Shopify 修改庫存。改庫存之前，商品會顯示售完。預購數量在 **History** 也查得到。
+
+瀏覽器按鈕：Settings 頁把「📦 To in stock」拖到書籤列，在商品頁按一下就會用這個工具打開該商品。
+
+### 需要人工檢查的情況
+
+- **敘述認不出來**（找不到開頭或結尾、預購資訊中間夾了黑字或圖片）：不會動敘述，其他項目照改，敘述請到 Shopify 手動刪。
+- **價格**：compare-at 和敘述裡的 Regular Price 不一樣時用 compare-at 並提醒；沒有 compare-at 時用 Regular Price 並提醒。
+- **不能轉換**：Payment Option 有不認識的值、deposit 款式沒有對應的 Pay in full 款式、款式超過 100 個。
+- 預覽後如果有人在 Shopify 改過商品，會要求重新預覽（庫存變動不算）。
+
+## History：重試與還原
+
+- **Retry**：中途失敗（例如 Shopify 斷線）時接著做完，已完成的步驟不會重做。
+- **Undo**：用備份改回預購。注意：deposit 款式是**重新建立**的，舊訂單不會連到新款式，它的庫存要自己填（畫面會顯示原本的數字）。
+  轉換後手動改過的敘述不會被覆蓋。
+
+## 和訂單同步（order-sync）的關係
+
+order-sync 從商品敘述讀 Pre-Order Deadline。請在該商品的預購訂單都同步之後再轉現貨，否則「訂貨」表的截止日可能空白。
+
+## 部署
+
+先完成 Sale Manager 的部署（`SALE-MANAGER.md`）。
+
+1. **Shopify app**：在 Sale Manager 用的 app 增加兩個 Access scopes：`read_publications`、`write_publications`，
+   發布新版本並在商店重新核准／安裝。舊式 custom app 改完 scope 後如果 token 換了，要更新 `SALE_SHOPIFY_ADMIN_TOKEN`。
+2. **資料庫**：Supabase SQL Editor 執行 `supabase/migrations/20261223000001_instock.sql`。
+3. **Edge Function**：`npx supabase functions deploy instock --project-ref <ref>`（保持 JWT 驗證開啟）。不需要新的 Secret。
+4. **員工密碼**：這個工具**一定要有**員工密碼（Sale Manager → Settings 的 Staff password），沒設定不能使用。
+5. Netlify 部署後開啟 `/instock` → Settings → **Test connection**，確認銷售管道清單有 Shop。
+6. 先用 1 個商品測試，到 Shopify 逐項確認，再用 Undo 看還原，之後才批次使用。
+
+## 測試
+
+```bash
+cd tests/sale-manager
+npm install
+npm test
+```

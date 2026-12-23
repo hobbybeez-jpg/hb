@@ -73,12 +73,13 @@ export async function handle(db, fn, args, ctx) {
 }
 
 // ---------- helpers ----------
+// The exported ones are shared with the In-Stock Converter (../instock/core.js)
 
-function cleanText(value, max) {
+export function cleanText(value, max) {
   return String(value == null ? '' : value).replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, max || 200);
 }
 
-function wholeNumber(value, label) {
+export function wholeNumber(value, label) {
   const n = Number(value);
   if (!Number.isInteger(n) || n < 1) throw new UserError(`${label} is missing.`);
   return n;
@@ -91,29 +92,29 @@ function dateArg(value, label) {
   return s;
 }
 
-function requireUser(ctx) {
+export function requireUser(ctx) {
   if (!ctx.user) throw new UserError('Please enter your name first.', 'NEED_USER');
   return ctx.user;
 }
 
-function requireShopify(ctx) {
+export function requireShopify(ctx) {
   if (!ctx.shopify) throw new UserError('Shopify is not connected yet. See Settings.');
   if (ctx.shopify.configError) throw new UserError(ctx.shopify.configError);
   return ctx.shopify;
 }
 
-function shopifyMessage(error) {
+export function shopifyMessage(error) {
   if (error && (error.name === 'ShopifyError' || error.name === 'UserError')) return error.message;
   console.error(error);
   return 'Unexpected error (details are in the function log).';
 }
 
-async function setting(tx, key) {
+export async function setting(tx, key) {
   const rows = await tx.query('select value from sale.settings where key = $1', [key]);
   return rows.length ? rows[0].value : null;
 }
 
-async function checkAccess(tx, ctx) {
+export async function checkAccess(tx, ctx) {
   const hash = await setting(tx, 'pw_access');
   if (!hash) return;
   const code = ctx.code;
@@ -152,7 +153,7 @@ async function assertNotLocked(tx, client, key) {
 }
 
 // Runs in its own transaction: the failed request's transaction is rolled back
-async function recordFailure(db, client, key) {
+export async function recordFailure(db, client, key) {
   try {
     await db.transaction(async (tx) => {
       await tx.query('insert into sale.auth_failures (client, key) values ($1, $2)', [client || '', key]);
