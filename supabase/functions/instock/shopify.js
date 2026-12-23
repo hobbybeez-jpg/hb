@@ -62,7 +62,7 @@ export const QUERIES = {
 const setQuantity = (key) => `mutation InstockSetQuantity($input: InventorySetQuantitiesInput!) {
   inventorySetQuantities(input: $input) @idempotent(key: "${key}") { userErrors { field message code } }
 }`;
-const activate = (key) => `mutation InstockActivate($item: ID!, $location: ID!, $available: Int!) {
+const activate = (key) => `mutation InstockActivate($item: ID!, $location: ID!, $available: Int) {
   inventoryActivate(inventoryItemId: $item, locationId: $location, available: $available) @idempotent(key: "${key}") { userErrors { field message } }
 }`;
 QUERIES.setQuantity = setQuantity('00000000-0000-0000-0000-000000000000');
@@ -109,8 +109,8 @@ export function instockShopify(client, locationId, renfrewId) {
         ...rest,
         variants: variants.nodes.map(({ inventoryItem, ...v }) => ({ 
           ...v, inventoryItemId: inventoryItem.id, requiresShipping: inventoryItem.requiresShipping, tracked: inventoryItem.tracked,
-          // available at Marine Drive / Renfrew; null = not stocked there
-          locationQuantity: available(inventoryItem.inventoryLevel), renfrewQuantity: available(inventoryItem.renfrew)
+          // available at Marine Drive / Renfrew; null = location not ticked, undefined = not set up
+          locationQuantity: available(inventoryItem.inventoryLevel), renfrewQuantity: renfrew ? available(inventoryItem.renfrew) : undefined
         })),
         moreVariants: variants.pageInfo.hasNextPage,
         publishedOn: pubs.nodes.filter((r) => r.isPublished).map((r) => r.publication.id),

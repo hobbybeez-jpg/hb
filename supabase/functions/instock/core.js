@@ -2,7 +2,7 @@
 // preview  = read a product and show what would change (changes nothing)
 // convert  = back the product up in sale.conversions, change it in Shopify, then read it back and check
 // retry    = continue a conversion / undo that stopped half way
-// undo     = put a converted product back to pre-order from the backup
+// undo     = put a converted product back to pre-order / backorder from the backup
 //
 // Call: handle(db, fn, args, { code, user, client, shopify }) - same interface as ../sale-manager/core.js,
 // and the same staff password, lockout and Shopify app.
@@ -70,10 +70,11 @@ export function parseLinks(text) {
   });
 }
 
-// Pre-order products that contain every word (title, vendor, …, SKU or barcode)
-export function searchQuery(text) {
+// Pre-order / backorder products that contain every word (title, vendor, …, SKU or barcode)
+const KINDS = { preorder: 'tag:"Pre-Order"', backorder: 'title:backorder*' };
+export function searchQuery(text, kind) {
   const words = (String(text || '').match(/[\p{L}\p{N}]+/gu) || []).filter((w) => !/^(and|or|not)$/i.test(w)).slice(0, 8);
-  return ['tag:"Pre-Order"', ...words.map((w) => `(${w}* OR sku:${w}* OR barcode:${w}*)`)].join(' AND ');
+  return [KINDS[kind] || `(${KINDS.preorder} OR ${KINDS.backorder})`, ...words.map((w) => `(${w}* OR sku:${w}* OR barcode:${w}*)`)].join(' AND ');
 }
 
 // ---------- the work in Shopify ----------
@@ -107,12 +108,14 @@ async function applyConversion(api, product, plan) {
   const update = { id: product.id };
   if (plan.descriptionHtml != null) update.descriptionHtml = plan.descriptionHtml;
   if (plan.resetTemplate) update.templateSuffix = '';
+  if (plan.newTitle) update.title = plan.newTitle;
   if (Object.keys(update).length > 1) await api.updateProduct(update);
   await setChannels(api, product.id, plan.publish, plan.unpublish, notes);
   if (plan.removeTags.length) await api.removeTags(product.id, plan.removeTags);
   // Last, so a conversion that stopped half way never leaves stock for sale
+  const now = new Map(product.variants.map((v) => [v.id, v]));
   const stock = plan.variants.flatMap((v) => [
-    ...(v.resetRenfrew ? [['Renfrew', api.renfrew, v, 0, v.oldRenfrew]] : []),
+    ...(v.resetRenfrew && !(v.oldRenfrew === null && now.get(v.id).renfrewQuantity !== null) ? [['Renfrew', api.renfrew, v, v.tracked ? 0 : null, v.oldRenfrew]] : []),
     ...(v.stock != null ? [['Marine Drive', api.location, v, v.stock, v.oldStock]] : [])
   ]);
   for (const [name, locationId, v, quantity, before] of stock) {
@@ -123,7 +126,7 @@ async function applyConversion(api, product, plan) {
   return { notes: [...new Set([...notes, ...verifyConversion(after, plan)])], after };
 }
 
-const withoutTag = (title) => title.replace(/^\s*\[pre-?order\]\s*/i, '');
+const withoutTag = (title) => title.replace(/^\s*\[\s*(pre|back)[-\s]?order\s*\]\s*/i, '').trim();
 
 async function applyUndo(api, product, before, plan, afterHtml) {
   const notes = [];
@@ -155,6 +158,7 @@ async function applyUndo(api, product, before, plan, afterHtml) {
     notes.push(`Stock at Marine Drive${v.label ? ` (${v.label})` : ''} was set to ${v.stock} by the conversion (${v.oldStock == null ? 'not stocked' : v.oldStock} before). It was not changed back.`);
   }
   for (const v of kept.filter((x) => x.resetRenfrew)) {
+    if (v.oldRenfrew == null) { notes.push('Vancouver (Renfrew) stays ticked as a location.'); continue; }
     notes.push(`Stock at Renfrew${v.label ? ` (${v.label})` : ''} was set to 0 by the conversion (${v.oldRenfrew} before). It was not changed back.`);
   }
   await api.updateVariants(product.id, kept.map((v) => ({
@@ -181,7 +185,7 @@ const COLUMNS = `id, product_id, title, status, before, plan, notes, error, by_n
 function recordOut(r) {
   return {
     id: Number(r.id), productId: r.product_id, title: r.title, status: r.status, notes: r.notes || [], error: r.error || '', busy: !!r.busy,
-    inventory: r.plan.inventory, prices: r.plan.variants.map((v) => ({ label: v.label, from: v.oldPrice, to: v.price })),
+    kind: r.plan.kind || 'preorder', inventory: r.plan.inventory, prices: r.plan.variants.map((v) => ({ label: v.label, from: v.oldPrice, to: v.price })),
     stock: r.plan.variants.filter((v) => v.stock != null).map((v) => ({ label: v.label, from: v.oldStock, to: v.stock })),
     renfrew: r.plan.variants.filter((v) => v.resetRenfrew).map((v) => ({ label: v.label, from: v.oldRenfrew, to: 0 })),
     by: r.by_name || '', at: r.created_at, finishedAt: r.finished_at, undoneBy: r.undone_by || '', undoneAt: r.undone_at
@@ -240,10 +244,10 @@ const ACTIONS = {
     return { channels: publications.map((p) => p.name) };
   },
 
-  async search(db, { text, after }, ctx) {
+  async search(db, { text, after, kind }, ctx) {
     const api = shopifyOf(ctx);
     const links = parseLinks(text);
-    if (!links) return api.search(searchQuery(text), after ? String(after) : '');
+    if (!links) return api.search(searchQuery(text, kind), after ? String(after) : '');
     if (links.length > MAX_LINKS) throw new UserError(`At most ${MAX_LINKS} links at a time.`);
     const found = await Promise.all(links.map(async (l) => ({ ...l, product: l.identifier ? await api.find(l.identifier) : null })));
     const byId = new Map(found.filter((f) => f.product).map((f) => [f.product.id, f.product]));

@@ -6,7 +6,7 @@ import { PGlite } from '@electric-sql/pglite';
 import { pgcrypto } from '@electric-sql/pglite/contrib/pgcrypto';
 import { cleanDescription } from '../../supabase/functions/instock/rules.js';
 import { handle, parseLinks, searchQuery } from '../../supabase/functions/instock/core.js';
-import { CHANNELS, SAMPLE, fakeClient, preorder } from './instock-fake.mjs';
+import { CHANNELS, SAMPLE, backorder, fakeClient, preorder } from './instock-fake.mjs';
 
 const BLACK = '<p>Command the VIIth Legion on your display shelf.<br><br><span>1/18 Scale Action Figure</span><br><br><br></p>';
 const P1 = 'gid://shopify/Product/1';
@@ -47,8 +47,9 @@ test('敘述：不確定時不刪', () => {
 });
 
 test('搜尋與商品網址', () => {
-  assert.equal(searchQuery(''), 'tag:"Pre-Order"');
-  assert.equal(searchQuery('joy OR "x'), 'tag:"Pre-Order" AND (joy* OR sku:joy* OR barcode:joy*) AND (x* OR sku:x* OR barcode:x*)');
+  assert.equal(searchQuery(''), '(tag:"Pre-Order" OR title:backorder*)');
+  assert.equal(searchQuery('', 'backorder'), 'title:backorder*');
+  assert.equal(searchQuery('joy OR "x', 'preorder'), 'tag:"Pre-Order" AND (joy* OR sku:joy* OR barcode:joy*) AND (x* OR sku:x* OR barcode:x*)');
   assert.equal(parseLinks('gundam'), null);
   assert.deepEqual(parseLinks('https://admin.shopify.com/store/hb/products/12?x=1\nhttps://hobby-bee.com/collections/a/products/fig-1 https://x.com/').map((l) => l.identifier),
     [{ id: 'gid://shopify/Product/12' }, { handle: 'fig-1' }, undefined]);
@@ -158,6 +159,46 @@ test('Renfrew 負數歸 0（沒填 Marine Drive 也會），正數不動', async
   assert.match((await call('undo', { id: r.id })).notes.join(), /Renfrew was set to 0 .*-1 before/);
   assert.deepEqual([(await convert({}, '2')).notes, renfrew(2), v(2).inventoryQuantity], [[], 0, -2]);
   assert.deepEqual([(await convert({}, '3')).renfrew, renfrew(3)], [[], 4]);
+});
+
+test('Backorder：改 template、標題、銷售管道，敘述和價格不動；再還原', async () => {
+  const { convert, call, shopify } = await world([backorder(1), backorder(2, { title: 'Figure 2', descriptionHtml: SAMPLE })]);
+  const original = structuredClone(shopify.products[P1]);
+  const { plan } = await call('preview', { productId: P1 });
+  assert.deepEqual([plan.kind, plan.newTitle, plan.blockers, plan.warnings], ['backorder', 'Figure 1', [], []]);
+  const r = await convert({}, P1, { [original.variants[0].id]: '4' });
+  assert.deepEqual([r.status, r.notes, r.kind, r.inventory.total], ['DONE', [], 'backorder', -5]);
+  const p = shopify.products[P1];
+  assert.deepEqual([p.title, p.templateSuffix, p.descriptionHtml, p.tags], ['Figure 1', null, original.descriptionHtml, original.tags]);
+  assert.ok(!p.published.includes(CHANNELS[2].id) && p.published.length === 3);
+  const v = p.variants[0];
+  assert.deepEqual([v.price, v.inventoryPolicy, v.inventoryItem.requiresShipping, v.inventoryItem.inventoryLevel.quantities[0].quantity], ['79.99', 'DENY', true, 4]);
+  assert.match((await call('preview', { productId: P1 })).plan.blockers.join(), /does not look like/);
+  assert.equal((await call('undo', { id: r.id })).status, 'UNDONE');
+  assert.deepEqual([p.title, p.templateSuffix], [original.title, 'backorder']);
+  // found by its template only; red text is reported, never deleted
+  const two = await call('preview', { productId: '2' });
+  assert.deepEqual([two.plan.kind, two.plan.newTitle, two.plan.warnings.length], ['backorder', null, 1]);
+  await convert({}, '2');
+  assert.equal(shopify.products['gid://shopify/Product/2'].descriptionHtml, SAMPLE);
+});
+
+test('沒勾 Renfrew 時勾選（庫存 0）；重試時不重複勾；沒設定 Renfrew 時不動', async () => {
+  const { convert, call, shopify } = await world();
+  const item = shopify.products[P1].variants[0].inventoryItem;
+  shopify.fail.InstockActivate = 'Shopify: boom';
+  const r = await convert();
+  assert.match(r.notes.join(), /Could not set the stock at Renfrew.*still not ticked/);
+  assert.match((await call('undo', { id: r.id })).notes.join(), /stays ticked/);
+  assert.deepEqual((await convert()).notes, []);
+  assert.deepEqual(item.renfrew, { quantities: [{ quantity: 0 }] });
+  assert.equal(shopify.calls.filter(([name]) => name === 'InstockActivate').length, 2);
+  assert.ok(shopify.calls.filter(([name]) => name === 'InstockActivate').every(([, v]) => v.location === 'gid://shopify/Location/666'));
+
+  const none = await world();
+  const { fingerprint } = await none.call('preview', { productId: P1 }, { renfrewId: '' });
+  assert.deepEqual((await none.call('convert', { productId: P1, fingerprint }, { renfrewId: '' })).notes, []);
+  assert.ok(!none.shopify.calls.some(([name]) => name === 'InstockActivate'));
 });
 
 test('還有其他選項（尺寸）時保留；款式不對應時不能轉', async () => {

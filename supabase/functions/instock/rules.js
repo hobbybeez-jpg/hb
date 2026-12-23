@@ -1,10 +1,12 @@
-// In-Stock Converter rules: what has to change on a pre-order product. No network or database access here.
+// In-Stock Converter rules: what has to change on a pre-order or backorder product. No network or database access here.
 
 export const PREORDER_TAGS = ['pre-order', 'open'];      // removed when present (any upper/lower case)
 export const EXCLUDED_CHANNEL = 'shop';                  // every sales channel is ticked except this one
 const FULL = /\bpay\s+in\s+full\b/i;
 const DEPOSIT = /\bdeposit\b/i;
-const PREORDER_TEMPLATE = /pre[-_]?order/i;
+const PREORDER_TEMPLATE = /pre[-_]?order|back[-_]?order/i;
+const BACKORDER_TEMPLATE = /back[-_]?order/i;
+const BACKORDER_TITLE = /^\s*\[\s*back[-\s]?order\s*\]\s*/i;
 
 // ---------- description ----------
 
@@ -159,7 +161,18 @@ export function planConversion(product, publications, prices, stock) {
   const warnings = [];
   const typed = prices || {};
   const typedStock = stock || {};
-  const description = cleanDescription(product.descriptionHtml);
+  // A backorder product keeps its description, and [Backorder] is taken off its title here
+  // ([Pre-Order] is taken off by an automation in the store when the tag goes)
+  const backorder = BACKORDER_TITLE.test(product.title) || BACKORDER_TEMPLATE.test(product.templateSuffix || '');
+  let description = cleanDescription(product.descriptionHtml);
+  if (backorder) {
+    const found = [...description.removed, ...description.left];
+    if (found.length) warnings.push('The description has red or pre-order text. The description of a backorder product is not changed; please check it in Shopify.');
+    const kept = description.status === 'removed' ? description.removed.concat(description.keptStart).slice(0, 3) : description.keptStart;
+    description = { ...description, status: 'skipped', removed: [], left: found, keptStart: kept, regularPrice: null };
+  }
+  const newTitle = BACKORDER_TITLE.test(product.title) ? product.title.replace(BACKORDER_TITLE, '').trim() : null;
+  if (newTitle === '') blockers.push('The product title is only "[Backorder]". Please fix it in Shopify.');
 
   // Payment Option: keep "Pay in full", delete the deposit
   const option = product.options.find((o) => o.values.some((v) => FULL.test(v) || DEPOSIT.test(v))) || null;
@@ -191,6 +204,7 @@ export function planConversion(product, publications, prices, stock) {
       else if (Number(regular) < Number(now)) warnings.push(`Regular Price in the description ($${regular}) is lower than the current price ($${now}). Please check the price.`);
     } else if (original) {
       suggested = original;
+      if (backorder) warnings.push(`Compare-at price $${original} is used as the new price. Please check the price.`);
     } else if (option) {
       warnings.push(`${label(v) ? label(v) + ': ' : ''}original price not found (no compare-at price). Please check the price.`);
     }
@@ -202,15 +216,15 @@ export function planConversion(product, publications, prices, stock) {
     if (entry && quantity === null) blockers.push(`Please enter a whole number for the stock${label(v) ? ' of ' + label(v) : ''}.`);
     else if (entry && !v.tracked) blockers.push('Shopify does not track the stock of this product, so it cannot be set. Leave the stock blank.');
     return { inventoryItemId: v.inventoryItemId, stock: quantity, oldStock: v.locationQuantity,
-      // Pre-orders counted at Renfrew would keep lowering the total: a number below 0 there goes to 0
-      oldRenfrew: v.renfrewQuantity, resetRenfrew: v.tracked && v.renfrewQuantity < 0, otherStock: (Number(v.inventoryQuantity) || 0) - (v.locationQuantity || 0) - (v.renfrewQuantity || 0),
+      // Renfrew: a number below 0 (orders counted there) goes to 0, and the location is ticked when it is not
+      oldRenfrew: v.renfrewQuantity, resetRenfrew: v.renfrewQuantity === null || (v.tracked && v.renfrewQuantity < 0), tracked: v.tracked, otherStock: (Number(v.inventoryQuantity) || 0) - (v.locationQuantity || 0) - (v.renfrewQuantity || 0),
       id: v.id, label: label(v), sku: v.sku || '', barcode: v.barcode || '', price, oldPrice: v.price, oldCompareAtPrice: v.compareAtPrice, oldInventoryPolicy: v.inventoryPolicy, oldRequiresShipping: v.requiresShipping };
   });
 
   // Pre-ordered units: both variants together, normally 0 or negative
   const sum = (list) => list.reduce((n, v) => n + (Number(v.inventoryQuantity) || 0), 0);
   const inventory = { full: sum(keep), deposit: sum(drop), total: sum(keep) + sum(drop) };
-  if (product.variants.some((v) => Number(v.inventoryQuantity) > 0)) warnings.push('A variant has stock above 0, so the pre-order count may not be right.');
+  if (product.variants.some((v) => Number(v.inventoryQuantity) > 0)) warnings.push('A variant has stock above 0, so the number of ordered units may not be right.');
 
   if (description.status === 'unsure') warnings.push('The pre-order text in the description was not recognized for sure, so the description will NOT be changed. Please edit it in Shopify.');
   else if (description.status === 'removed' && description.left.length) warnings.push('Some red or pre-order text will still be in the description. Please check it.');
@@ -218,7 +232,7 @@ export function planConversion(product, publications, prices, stock) {
   const removeTags = product.tags.filter((t) => PREORDER_TAGS.includes(t.trim().toLowerCase()));
   const suffix = product.templateSuffix || '';
   const resetTemplate = PREORDER_TEMPLATE.test(suffix);
-  if (suffix && !resetTemplate) warnings.push(`Theme template is "${suffix}", not pre-order. It will not be changed.`);
+  if (suffix && !resetTemplate) warnings.push(`Theme template is "${suffix}", not pre-order or backorder. It will not be changed.`);
 
   const isShop = (p) => p.name.trim().toLowerCase() === EXCLUDED_CHANNEL;
   const on = new Set(product.publishedOn);
@@ -227,7 +241,7 @@ export function planConversion(product, publications, prices, stock) {
   if (!publications.some(isShop)) warnings.push('No sales channel named "Shop" was found, so every channel will be ticked.');
   if (product.status !== 'ACTIVE') warnings.push(`Product status is ${product.status.toLowerCase()}. It will not be changed, and customers cannot see the product until it is active.`);
 
-  if (!option && !removeTags.length && !resetTemplate && description.status === 'none') blockers.push('This does not look like a pre-order product (no payment option, tag, template or pre-order text).');
+  if (!backorder && !option && !removeTags.length && !resetTemplate && description.status === 'none') blockers.push('This does not look like a pre-order or backorder product (no payment option, tag, template, [Backorder] title or pre-order text).');
 
   return {
     blockers, warnings, variants, inventory,
@@ -235,6 +249,7 @@ export function planConversion(product, publications, prices, stock) {
     deleteVariants: drop.map((v) => ({ id: v.id, title: v.title })),
     description: { status: description.status, removed: description.removed, left: description.left, keptStart: description.keptStart },
     descriptionHtml: description.status === 'removed' ? description.html : null,
+    kind: backorder ? 'backorder' : 'preorder', oldTitle: product.title, newTitle,
     resetTemplate, oldTemplate: suffix, removeTags,
     channels: publications.map((p) => ({ name: p.name, before: on.has(p.id), after: !isShop(p) })),
     publish, unpublish
@@ -268,10 +283,12 @@ export function verifyConversion(product, plan) {
     if (v.compareAtPrice != null && Number(v.compareAtPrice) > 0) notes.push(`${name}compare-at price is still set.`);
     if (v.inventoryPolicy !== 'DENY') notes.push(`${name}"Sell when out of stock" is still on.`);
     if (want.stock != null && v.locationQuantity !== want.stock) notes.push(`${name}stock at Marine Drive is ${v.locationQuantity == null ? 'not set' : v.locationQuantity}, not ${want.stock}. Please check it in Shopify.`);
-    if (want.resetRenfrew && v.renfrewQuantity !== 0) notes.push(`${name}stock at Renfrew is ${v.renfrewQuantity == null ? 'not set' : v.renfrewQuantity}, not 0. Please check it in Shopify.`);
+    if (want.resetRenfrew && want.oldRenfrew === null && v.renfrewQuantity == null) notes.push(`${name}Vancouver (Renfrew) is still not ticked as a location.`);
+    else if (want.resetRenfrew && want.oldRenfrew !== null && v.renfrewQuantity !== 0) notes.push(`${name}stock at Renfrew is ${v.renfrewQuantity == null ? 'not set' : v.renfrewQuantity}, not 0. Please check it in Shopify.`);
     if (!v.requiresShipping) notes.push(`${name}shipping is still off.`);
   }
   if (plan.option && product.options.some((o) => o.id === plan.option.id)) notes.push(`"${plan.option.name}" is still there.`);
+  if (plan.newTitle && product.title !== plan.newTitle) notes.push(`The title is still "${product.title}".`);
   if (plan.resetTemplate && product.templateSuffix) notes.push(`Theme template is still "${product.templateSuffix}".`);
   const tags = product.tags.filter((t) => PREORDER_TAGS.includes(t.trim().toLowerCase()));
   if (tags.length) notes.push(`Tag still there: ${tags.join(', ')}.`);
