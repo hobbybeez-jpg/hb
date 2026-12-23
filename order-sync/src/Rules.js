@@ -34,6 +34,7 @@ var RULES_RE = {
   preorder: /\s+-\s+(Pay in full(?:\s*\([^)]*\))?|Pay a 20% non-refundable deposit)\s*$/i,
   deposit: /Pay a 20% non-refundable deposit\s*$/i,
   backorder: /^\s*\[backorder\]\s*/i,
+  preorderTag: /^\s*\[pre[-\s]?order\]\s*/i,
   popwLine: /^\s*#?(CA\d+D(?:-\d+)?)\s+([\s\S]*)$/i,
   upcInName: /\((\d{6,14})\)/,
   pickup: /Vancouver \(Renfrew\)|Pick-?\s?up|Pick up in store/i,
@@ -50,9 +51,14 @@ function rulesNum(x) {
   return isFinite(n) ? n : 0;
 }
 
-// 去掉 [Backorder] 和 " - Pay in full (...)"、" - Pay a 20% ..." 之後的商品名稱
+// 只去掉品名最前面的 [Pre-Order]（如果有），其他部分完全不動
+function rulesDropPreorderTag(name) {
+  return String(name == null ? '' : name).replace(RULES_RE.preorderTag, '');
+}
+
+// 去掉最前面的 [Backorder]、[Pre-Order] 和 " - Pay in full (...)"、" - Pay a 20% ..." 之後的商品名稱
 function rulesCleanName(name) {
-  return String(name || '').replace(RULES_RE.backorder, '').replace(RULES_RE.preorder, '').trim();
+  return rulesDropPreorderTag(String(name || '').replace(RULES_RE.backorder, '')).replace(RULES_RE.preorder, '').trim();
 }
 
 function rulesUpc(line) {
@@ -238,7 +244,7 @@ function rulesPickCandidate(cands, explicitCodes, upc, itemName) {
     if (byUpc.length === 1) return { found: byUpc[0], by: '用 UPC 對到' };
     if (byUpc.length > 1) list = byUpc;
   }
-  var norm = function (t) { return String(t || '').toLowerCase().replace(/\s+/g, ' ').trim(); };
+  var norm = function (t) { return rulesDropPreorderTag(t || '').toLowerCase().replace(/\s+/g, ' ').trim(); };
   var n = norm(itemName);
   if (n) {
     var byName = list.filter(function (c) { var d = norm(c.D); return d && (d.indexOf(n) >= 0 || n.indexOf(d) >= 0); });
@@ -330,7 +336,7 @@ function planNewOrder(order, facts, ctx, plan) {
       A: line.code,
       B: order.date,
       C: platform,
-      D: line.name,
+      D: rulesDropPreorderTag(line.name),
       J: rulesNum(line.qty),
       K: rulesLineTotal(line),
       L: first ? rulesRound2(facts.shipping + facts.servicesTotal) : 0,
@@ -356,7 +362,7 @@ function planNewOrder(order, facts, ctx, plan) {
     if (facts.isPW) {
       plan.actions.push({
         op: 'appendPW', key: line.code, label: 'POPW（PW 存放）',
-        values: { C: 'PW', D: order.date, E: line.code, F: line.name, G: rulesUpcCell(rulesUpc(line)), I: rulesNum(line.qty), J: order.email || '' },
+        values: { C: 'PW', D: order.date, E: line.code, F: rulesDropPreorderTag(line.name), G: rulesUpcCell(rulesUpc(line)), I: rulesNum(line.qty), J: order.email || '' },
         colors: { C: RULES_COLORS.gray }
       });
       if (!rulesUpc(line)) plan.warnings.push('「' + line.name + '」沒有 UPC，POPW 的 G 欄會留空。');
@@ -539,7 +545,7 @@ function planPopw(order, facts, ctx, plan, options) {
         A: code,
         B: pre.C,
         C: wasBackorder ? 'Shopify' : 'PO-Shopify',
-        D: pre.D,
+        D: rulesDropPreorderTag(pre.D),
         J: qty,
         K: rulesRound2(unitDue * qty),
         L: rulesRound2((first ? draftExtra : 0) + origExtra),

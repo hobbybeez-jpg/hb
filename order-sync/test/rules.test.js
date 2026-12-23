@@ -195,6 +195,16 @@ test('品名清理', () => {
   assert.equal(rulesCleanName('[Backorder] Bandai HGUC Nightingale'), 'Bandai HGUC Nightingale');
 });
 
+test('品名最前面的 [Pre-Order] 不寫入，其他部分不變', () => {
+  const pw = planOrder(order({ shippingTitle: 'Do not Ship. Store at my Private Warehouse', lines: [line('[Pre-Order] MG  Gundam [Pre-Order] (Ver.Ka)', 50)] }), {});
+  const names = JSON.stringify(pw.actions.map((a) => a.values));
+  assert.equal(names.split('"MG  Gundam [Pre-Order] (Ver.Ka)"').length - 1, 2, names);
+  const pre = planOrder(order({ lines: [line('[Pre-Order] Figure A - Pay in full', 50)] }), {});
+  const preNames = pre.actions.map((a) => a.values && (a.values.D === 'Figure A' || a.values.A === 'Figure A')).filter(Boolean);
+  assert.equal(preNames.length, 2, JSON.stringify(pre.actions));
+  assert.equal(rulesCleanName('[Backorder] X'), 'X');
+});
+
 // ---- POPW 出貨單 ----
 
 function draft(over) {
@@ -226,6 +236,15 @@ test('POPW：付尾款後預購 B=Y、N 加上金額、應付=已付標綠；已
   assert.deepEqual(s.values, { A: 'CA46701D', B: '2026-06-03', C: 'PO-Shopify', D: 'Rocketboy Platea', J: 1, K: 359.99, L: 19.99, M: '', N: 2.6, O: 2.56 });
   const u = ops(p, 'updatePreorder')[0];
   assert.deepEqual([u.row, u.addPaid, u.paidAfter, u.diff, u.rowColor], [3011, 287.99, 359.99, 0, GREEN]);
+});
+
+test('POPW：預購表舊列的品名有 [Pre-Order]，寫到已出貨時去掉；出貨單上沒有編號也對得到', () => {
+  const row = (n, D) => ({ code: 'CA1D-' + n, row: n, B: '', C: '2026-03-01', D, I: '', L: 1, M: 100, N: 20, Nvalue: 20 });
+  const ctx = Object.assign(ctxWith({}), { preorderCandidates: () => [row(1, 'Figure A'), row(2, '[Pre-Order] Figure B')] });
+  const p = planOrder(draft({ lines: [line('CA1D\t[Pre-Order] Figure B 2nd', 80, { sku: '' })] }), ctx);
+  assert.deepEqual(p.errors, []);
+  const s = ops(p, 'appendShipped')[0];
+  assert.deepEqual([s.values.A, s.values.D], ['CA1D-2', 'Figure B']);
 });
 
 test('POPW：應付和已付對不起來 → 標橘色並警告', () => {
