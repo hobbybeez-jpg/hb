@@ -1,0 +1,660 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>In-Stock Converter</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+<style>
+  /* Same Shopify-admin-like palette as the Receiving Tracker */
+  :root {
+    --bg: #f1f2f4; --card: #fff; --ink: #1a1a1a; --ink-2: #303030; --muted: #616161; --subtle: #8a8a8a;
+    --line: #e3e3e3; --line-2: #ebebeb; --hover: #f7f7f7; --field: #d4d4d4;
+    --brand: #005bd3; --focus: #005bd3;
+    --ok: #29845a; --ok-ink: #0c5132; --ok-bg: #cdfee1;
+    --warn: #5e4200; --warn-bg: #ffeb78; --warn-soft: #fff6d1;
+    --bad: #c70a24; --bad-ink: #8e0b21; --bad-bg: #fee8eb;
+    --info-bg: #eaf4ff; --info-ink: #00527c;
+    --sale: #b42318; --sale-bg: #fef0ef;
+    --shadow: 0 1px 0 rgba(26,26,26,.07), 0 0 0 1px rgba(26,26,26,.07);
+    --shadow-hover: 0 2px 6px rgba(26,26,26,.08), 0 0 0 1px rgba(26,26,26,.1);
+    --radius: 12px; --radius-sm: 8px;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--ink); -webkit-font-smoothing: antialiased;
+    font: 14px/1.5 Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif; }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  a { color: var(--brand); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .hidden { display: none !important; }
+  .muted { color: var(--muted); }
+  .small { font-size: 13px; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; color: var(--ink-2); }
+  .nowrap { white-space: nowrap; }
+  .num { text-align: right; font-variant-numeric: tabular-nums; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .grow { flex: 1 1 auto; }
+  .strike { text-decoration: line-through; color: var(--subtle); }
+
+  header { position: sticky; top: 0; z-index: 20; background: rgba(255,255,255,.92); backdrop-filter: saturate(180%) blur(8px);
+    border-bottom: 1px solid var(--line); }
+  .bar { max-width: 1200px; margin: 0 auto; display: flex; align-items: center; gap: 10px; padding: 12px 20px 6px; }
+  .bar h1 { font-size: 15px; font-weight: 650; margin: 0; white-space: nowrap; letter-spacing: -.01em; display: flex; align-items: center; gap: 10px; }
+  .logo { width: 28px; height: 28px; border-radius: 8px; background: #1a1a1a; display: inline-flex; align-items: center; justify-content: center; font-size: 15px; }
+  .bar h1 .sub { color: var(--subtle); font-weight: 500; }
+  .user-chip { margin-left: auto; background: #fff; border: 0; box-shadow: var(--shadow); color: var(--ink-2); padding: 5px 12px 5px 6px;
+    border-radius: 999px; font-size: 13px; font-weight: 500; white-space: nowrap; display: inline-flex; align-items: center; gap: 8px; }
+  .user-chip::before { content: attr(data-initial); width: 22px; height: 22px; border-radius: 50%; background: #e3e3e3; color: var(--ink-2);
+    display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; }
+  .user-chip:hover { background: var(--hover); }
+  nav.tabs { max-width: 1200px; margin: 0 auto; display: flex; gap: 2px; padding: 0 12px; overflow-x: auto; scrollbar-width: none; }
+  nav.tabs button { background: transparent; border: 0; color: var(--muted); padding: 10px 10px 11px; border-bottom: 2px solid transparent;
+    white-space: nowrap; font-weight: 500; }
+  nav.tabs button:hover { color: var(--ink); }
+  nav.tabs button.active { color: var(--ink); border-bottom-color: var(--ink); font-weight: 600; }
+  nav.tabs .badge { background: var(--sale); color: #fff; border-radius: 999px; padding: 0 7px; font-size: 11px; margin-left: 6px; font-weight: 700; }
+
+  main { max-width: 1200px; margin: 0 auto; padding: 20px 20px 96px; }
+  .card { background: var(--card); box-shadow: var(--shadow); border-radius: var(--radius); padding: 16px; }
+  .section-title { font-size: 14px; font-weight: 650; margin: 24px 0 10px; display: flex; align-items: center; gap: 8px; }
+  .criteria { margin: 6px 0 0; padding-left: 20px; color: var(--ink-2); }
+  .criteria li { margin: 2px 0; }
+  .stats { display: flex; gap: 18px; flex-wrap: wrap; margin-top: 10px; }
+  .stat b { display: block; font-size: 18px; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .stat span { font-size: 12px; color: var(--muted); }
+
+  .btn { border: 0; background: #fff; color: var(--ink-2); padding: 7px 14px; border-radius: var(--radius-sm); min-height: 36px; font-weight: 550;
+    box-shadow: inset 0 -1px 0 #d4d4d4, 0 0 0 1px #e3e3e3, 0 1px 0 rgba(0,0,0,.05); transition: background .12s, box-shadow .12s; white-space: nowrap; }
+  .btn:hover { background: var(--hover); }
+  .btn.primary { background: linear-gradient(#3a3a3a, #262626); color: #fff; box-shadow: inset 0 1px 0 rgba(255,255,255,.18), 0 0 0 1px #1a1a1a, 0 1px 2px rgba(0,0,0,.2); }
+  .btn.primary:hover { background: linear-gradient(#303030, #1a1a1a); }
+  .btn.sale { background: linear-gradient(#d33a2c, #b42318); color: #fff; box-shadow: inset 0 1px 0 rgba(255,255,255,.18), 0 0 0 1px #9b1c13, 0 1px 2px rgba(0,0,0,.15); }
+  .btn.sale:hover { background: linear-gradient(#c43426, #a11f15); }
+  .btn.danger { color: var(--bad); }
+  .btn.small { padding: 4px 10px; min-height: 30px; font-size: 13px; }
+  .btn:disabled { opacity: .5; cursor: not-allowed; }
+  .btn:focus-visible, .chip:focus-visible, nav.tabs button:focus-visible, .link:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .link { background: none; border: 0; color: var(--brand); padding: 0; font-size: 13px; font-weight: 500; }
+  .link:hover { text-decoration: underline; }
+  input.inp, select.inp, textarea.inp { border: 1px solid var(--field); border-radius: var(--radius-sm); padding: 7px 11px; background: #fff; min-height: 36px; width: 100%; }
+  input.inp:focus, select.inp:focus, textarea.inp:focus { outline: none; border-color: var(--focus); box-shadow: 0 0 0 2px rgba(0,91,211,.25); }
+  input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--ink); cursor: pointer; }
+
+  .chips { display: inline-flex; gap: 2px; padding: 3px; background: #e3e3e3; border-radius: 10px; }
+  .chip { border: 0; background: transparent; border-radius: 8px; padding: 5px 12px; font-size: 13px; font-weight: 550; color: var(--muted); white-space: nowrap; }
+  .chip:hover { color: var(--ink); }
+  .chip.active { background: #fff; color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,.12); }
+  .tag { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 550; line-height: 20px; padding: 0 8px; border-radius: 8px;
+    background: #ebebeb; color: var(--muted); white-space: nowrap; }
+  .tag.ok { background: var(--ok-bg); color: var(--ok-ink); }
+  .tag.warn { background: var(--warn-bg); color: var(--warn); }
+  .tag.bad { background: var(--bad-bg); color: var(--bad-ink); }
+  .tag.info { background: var(--info-bg); color: var(--info-ink); }
+  .tag.sale { background: var(--sale-bg); color: var(--sale); }
+
+  table.grid { width: 100%; border-collapse: collapse; background: #fff; }
+  table.grid th, table.grid td { border-bottom: 1px solid var(--line-2); padding: 9px 12px; text-align: left; vertical-align: top; }
+  table.grid tbody tr:last-child td { border-bottom: 0; }
+  table.grid th { font-size: 12px; color: var(--muted); font-weight: 600; background: #f7f7f7; position: sticky; top: 0; z-index: 1; white-space: nowrap; }
+  table.grid th.num, table.grid td.num { text-align: right; }
+  table.grid tr.sel td { background: #f3f8ff; }
+  table.grid tr.off td { color: var(--subtle); }
+  table.grid tr.click { cursor: pointer; }
+  table.grid tr.click:hover td { background: var(--hover); }
+  table.grid td.ck, table.grid th.ck { width: 36px; padding-right: 0; }
+  .table-wrap { overflow-x: auto; box-shadow: var(--shadow); border-radius: var(--radius); background: #fff; }
+  .pname { font-weight: 600; overflow-wrap: anywhere; }
+  .psub { font-size: 12px; color: var(--muted); }
+  .vlist { font-size: 12.5px; color: var(--ink-2); }
+  .vlist div { white-space: nowrap; }
+
+  /* Selection bar (bottom) */
+  .selbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; background: #1a1a1a; color: #fff; }
+  .selbar .in { max-width: 1200px; margin: 0 auto; padding: 12px 20px calc(12px + env(safe-area-inset-bottom)); display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  .selbar .btn:not(.sale) { background: transparent; color: #fff; box-shadow: 0 0 0 1px #555; }
+
+  .modal-bg { position: fixed; inset: 0; background: rgba(26,26,26,.4); z-index: 50; display: flex; align-items: center; justify-content: center; padding: 16px; }
+  .modal { background: #fff; border-radius: 16px; width: min(720px, 100%); max-height: calc(100vh - 32px); display: flex; flex-direction: column;
+    box-shadow: 0 24px 64px rgba(0,0,0,.22), 0 0 0 1px rgba(0,0,0,.06); overflow: hidden; }
+  .modal.narrow { width: min(440px, 100%); }
+  .modal .mh { padding: 14px 16px; background: #f7f7f7; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 8px; }
+  .modal .mh h3 { margin: 0; font-size: 14px; font-weight: 650; flex: 1; }
+  .modal .mb { padding: 16px; overflow: auto; display: flex; flex-direction: column; gap: 12px; }
+  .modal .mf { padding: 12px 16px; border-top: 1px solid var(--line); display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+  .x { background: none; border: 0; font-size: 20px; line-height: 1; color: var(--muted); padding: 4px 8px; border-radius: 6px; }
+  .x:hover { background: #ebebeb; color: var(--ink); }
+  label.f { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--ink-2); font-weight: 500; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .err { color: var(--bad); font-size: 13px; }
+  .note-box { background: var(--warn-soft); color: var(--warn); border: 1px solid #f5dd7a; border-radius: 10px; padding: 10px 12px; font-size: 13px; }
+  .info-box { background: var(--info-bg); color: var(--info-ink); border-radius: 10px; padding: 10px 12px; font-size: 13px; }
+  .bad-box { background: var(--bad-bg); color: var(--bad-ink); border-radius: 10px; padding: 10px 12px; font-size: 13px; }
+  .meter { height: 8px; background: #ebebeb; border-radius: 999px; overflow: hidden; }
+  .meter > div { height: 100%; background: var(--ok); transition: width .3s; }
+
+  #toast { position: fixed; left: 50%; bottom: 84px; transform: translateX(-50%); z-index: 80; display: flex; flex-direction: column; gap: 6px; align-items: center; pointer-events: none; }
+  #toast div { background: #1a1a1a; color: #fff; padding: 10px 16px; border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.25); max-width: 90vw; font-weight: 500; font-size: 13.5px; }
+  #toast div.bad { background: var(--bad); }
+  #toast div.ok::before { content: "✓"; margin-right: 8px; color: #7ee2b0; font-weight: 700; }
+  .empty { text-align: center; color: var(--muted); padding: 36px 10px; }
+  .spin { display: inline-block; width: 14px; height: 14px; border: 2px solid #d4d4d4; border-top-color: var(--ink); border-radius: 50%; animation: sp .8s linear infinite; vertical-align: -2px; }
+  @keyframes sp { to { transform: rotate(360deg); } }
+  .detail-head { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-start; }
+  .detail-head h2 { margin: 2px 0 0; font-size: 20px; font-weight: 650; letter-spacing: -.01em; }
+  .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-left: auto; }
+  /* Preview cards */
+  .pv { margin-top: 12px; }
+  .pv.done { box-shadow: 0 0 0 2px var(--ok); }
+  .pv.fail { box-shadow: 0 0 0 2px var(--bad); }
+  .pv-head { display: flex; gap: 10px; align-items: flex-start; }
+  .pv-head input[type=checkbox] { margin-top: 3px; }
+  .pv-body { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 12px; }
+  .pv dl { margin: 0; display: grid; grid-template-columns: 130px 1fr; gap: 6px 10px; font-size: 13px; }
+  .pv dt { color: var(--muted); }
+  .pv dd { margin: 0; overflow-wrap: anywhere; }
+  .count { font-size: 22px; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; }
+  .del { background: var(--bad-bg); color: var(--bad-ink); border-radius: 8px; padding: 8px 10px; font-size: 12.5px; text-decoration: line-through; }
+  .keep { background: #f7f7f7; border-radius: 8px; padding: 8px 10px; font-size: 12.5px; margin-top: 6px; }
+  .money { width: 100px !important; min-height: 30px !important; padding: 3px 8px !important; }
+  .thumb { width: 40px; height: 40px; border-radius: 6px; object-fit: cover; background: #ebebeb; display: block; }
+  .stack { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+  @media (max-width: 760px) {
+    .pv-body { grid-template-columns: 1fr; }
+    main { padding: 12px 12px 110px; }
+    .bar { padding: 10px 12px 4px; }
+    .bar h1 .sub { display: none; }
+    .btn { min-height: 40px; }
+    input.inp, select.inp { font-size: 16px; }
+    .two { grid-template-columns: 1fr; }
+    .hide-sm { display: none !important; }
+    .modal-bg { align-items: flex-end; padding: 0; }
+    .modal { border-radius: 16px 16px 0 0; max-height: 92vh; }
+    .actions { margin-left: 0; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="bar">
+    <h1><span class="logo" aria-hidden="true">📦</span>In-Stock Converter <span class="sub">· Hobby Bee</span></h1>
+    <button class="user-chip" id="userChip" type="button" data-initial="?">—</button>
+  </div>
+  <nav class="tabs" id="tabs">
+    <button data-tab="convert" class="active">Convert</button>
+    <button data-tab="history">History</button>
+    <button data-tab="settings">Settings</button>
+  </nav>
+</header>
+
+<main>
+  <section id="tab-convert">
+    <div class="card">
+      <b>Pre-order → in stock</b>
+      <div class="small muted">Paste product links (Shopify admin or hobby-bee.com, one or more), or search pre-order products by name, vendor, SKU or barcode. Leave blank to list all pre-orders.</div>
+      <form class="row" id="searchForm" style="margin-top:10px;align-items:flex-start">
+        <textarea class="inp grow" id="q" rows="2" style="width:auto;min-width:200px" aria-label="Product links or search words"></textarea>
+        <button class="btn primary" type="submit" id="btnSearch">Search</button>
+      </form>
+      <div id="searchMsg" class="small" style="margin-top:8px"></div>
+    </div>
+    <div id="results"></div>
+    <div id="previews"></div>
+  </section>
+  <section id="tab-history" class="hidden"></section>
+  <section id="tab-settings" class="hidden">
+    <div class="card" style="max-width:640px">
+      <div class="section-title" style="margin-top:0">What a conversion does</div>
+      <ol class="small" style="margin:0;padding-left:18px">
+        <li>Ticks every sales channel except <b>Shop</b>, which is unticked.</li>
+        <li>Theme template: pre-order → default.</li>
+        <li>Removes the tags <span class="mono">Pre-Order</span> and <span class="mono">open</span>.</li>
+        <li>Deletes the pre-order text from "Expected Release Date" to "Shipping costs will be invoiced…" in the description, and the line below it.</li>
+        <li>Deletes the deposit variant and the Payment Option. The "Pay in full" variant stays (same SKU and barcode).</li>
+        <li>Price: back to the compare-at price; compare-at price is cleared.</li>
+        <li>Unticks "Sell when out of stock" and ticks shipping.</li>
+      </ol>
+      <div class="small muted" style="margin-top:8px">Stock quantities and the title are not changed. Every product is backed up first; see History to undo.</div>
+    </div>
+    <div class="card" style="max-width:640px;margin-top:12px">
+      <div class="section-title" style="margin-top:0">Shopify</div>
+      <button class="btn small" type="button" id="shopifyTest">Test connection</button>
+      <div id="shopifyTestResult" class="small" style="margin-top:8px"></div>
+      <div class="small muted" style="margin-top:4px">Checks the app's permissions and lists the sales channels. Nothing is changed.</div>
+    </div>
+    <div class="card" style="max-width:640px;margin-top:12px">
+      <div class="section-title" style="margin-top:0">Browser button</div>
+      <div class="small">Drag this to your bookmarks bar: <a class="btn small" id="bookmarklet" href="#">📦 To in stock</a></div>
+      <div class="small muted" style="margin-top:8px">On a product page in Shopify admin or hobby-bee.com, click it to open that product here.</div>
+    </div>
+  </section>
+</main>
+
+<div class="selbar hidden" id="selBar"><div class="in">
+  <b id="selText"></b><span class="grow"></span>
+  <button class="btn small" id="selClear" type="button">Clear</button>
+  <button class="btn sale" id="selGo" type="button"></button>
+</div></div>
+<div id="toast"></div>
+
+<script>
+'use strict';
+// ---------------- Config ----------------
+const SUPABASE_URL = 'https://ibizemppcvlllhczjkgu.supabase.co';
+// The anon key is public by design; access is controlled by the staff and manager passwords in the Edge Function
+const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImliaXplbXBwY3ZsbGxoY3pqa2d1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTAzODE3NDEsImV4cCI6MjEwNTk1Nzc0MX0.dQsH967XdQ920DVzp2XB84S8JlhueWjNOgatC5OaOCI';
+const LOCAL = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
+const API_URL = LOCAL ? '/api/instock' : SUPABASE_URL + '/functions/v1/instock';
+const MAX_REVIEW = 30;
+
+const state = { tab: 'convert', config: null, products: [], next: '', query: '', selected: new Set(), previews: [], records: [], more: false, busy: false };
+
+// ---------------- Helpers ----------------
+const $ = (sel, root) => (root || document).querySelector(sel);
+const $$ = (sel, root) => Array.from((root || document).querySelectorAll(sel));
+function esc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+function store(key, value) { try { if (value === undefined) return localStorage.getItem(key) || ''; localStorage.setItem(key, value); } catch (e) { return ''; } return value; }
+function fmtDate(v) { if (!v) return ''; const d = new Date(v); return isNaN(d) ? '' : d.toLocaleDateString('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' }); }
+function fmtTime(v) { if (!v) return ''; const d = new Date(v); return isNaN(d) ? '' : d.toLocaleString('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }); }
+function fmtMoney(v) { return v == null || v === '' ? '' : '$' + Number(v).toFixed(2); }
+function cents(v) { const n = Number(v); return v == null || v === '' || !isFinite(n) ? null : Math.round(n * 100); }
+function numericId(gid) { return String(gid || '').replace(/^.*\//, ''); }
+function adminUrl(gid) { const s = state.config && state.config.shopify.store; return s ? `https://${s}/admin/products/${numericId(gid)}` : ''; }
+function toast(msg, kind) {
+  const el = document.createElement('div');
+  el.className = kind || '';
+  el.textContent = msg;
+  $('#toast').appendChild(el);
+  setTimeout(() => el.remove(), kind === 'bad' ? 5000 : 2600);
+}
+// ---------------- API ----------------
+async function api(fn, args) {
+  let res;
+  try {
+    res = await fetch(API_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer ' + SUPABASE_ANON_KEY,
+        apikey: SUPABASE_ANON_KEY,
+        'x-sale-code': store('sale_code'),
+        'x-sale-user': encodeURIComponent(store('sale_user'))
+      },
+      body: JSON.stringify({ fn, args: args || {} })
+    });
+  } catch (e) {
+    throw Object.assign(new Error('Cannot connect. Please check your network.'), { code: 'NETWORK' });
+  }
+  let body;
+  try { body = await res.json(); } catch (e) { body = { ok: false, error: 'Server error (' + res.status + ')' }; }
+  if (!body.ok) {
+    const err = Object.assign(new Error(body.error || 'Something went wrong'), { code: body.code || '' });
+    if (err.code === 'ACCESS' || err.code === 'NEED_USER') showLogin(err.message);
+    throw err;
+  }
+  return body.result;
+}
+
+// ---------------- Modal ----------------
+function modal({ title, body, foot, narrow, onClose, beforeClose }) {
+  const bg = document.createElement('div');
+  bg.className = 'modal-bg';
+  bg.innerHTML = `<div class="modal ${narrow ? 'narrow' : ''}" role="dialog" aria-modal="true">
+    <div class="mh"><h3>${esc(title)}</h3><button class="x" type="button" aria-label="Close">×</button></div>
+    <div class="mb"></div><div class="mf"></div></div>`;
+  const mb = $('.mb', bg); const mf = $('.mf', bg);
+  if (typeof body === 'string') mb.innerHTML = body; else if (body) mb.appendChild(body);
+  if (typeof foot === 'string') mf.innerHTML = foot; else if (foot) mf.appendChild(foot); else mf.remove();
+  const close = () => {
+    if (beforeClose && beforeClose() === false) return;
+    bg.remove(); document.removeEventListener('keydown', onKey); if (onClose) onClose();
+  };
+  const onKey = (e) => { if (e.key === 'Escape') close(); };
+  document.addEventListener('keydown', onKey);
+  $('.x', bg).onclick = close;
+  bg.addEventListener('mousedown', (e) => { if (e.target === bg) close(); });
+  document.body.appendChild(bg);
+  return { el: bg, body: mb, foot: mf, close };
+}
+
+// ---------------- Sign in (name + staff password) ----------------
+let loginOpen = false;
+function showLogin(message) {
+  if (loginOpen) return;
+  loginOpen = true;
+  const m = modal({
+    title: 'Sign In', narrow: true,
+    body: `${message ? `<div class="err">${esc(message)}</div>` : ''}
+      <form id="loginForm" style="display:flex;flex-direction:column;gap:10px">
+        <label class="f">Your name (recorded on each conversion)<input class="inp" name="name" autocomplete="name" value="${esc(store('sale_user'))}" /></label>
+        <label class="f">Staff password (same as Sale Manager)<input class="inp" name="code" type="password" autocomplete="off" value="${esc(store('sale_code'))}" /></label>
+        <button class="btn primary" type="submit">Enter</button>
+      </form>`,
+    onClose: () => { loginOpen = false; }
+  });
+  const form = $('#loginForm', m.body);
+  setTimeout(() => (store('sale_user') ? form.code : form.name).focus(), 30);
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const name = form.name.value.trim();
+    if (!name) { form.name.focus(); return; }
+    store('sale_user', name.slice(0, 40));
+    store('sale_code', form.code.value);
+    renderUser();
+    try {
+      state.config = await api('ping');
+      loginOpen = false;
+      m.close();
+      renderConfig();
+      refreshCurrent();
+    } catch (err) {
+      const box = $('.err', m.body) || m.body.insertBefore(Object.assign(document.createElement('div'), { className: 'err' }), m.body.firstChild);
+      box.textContent = err.message;
+      loginOpen = true;
+    }
+  };
+}
+function renderUser() {
+  const name = store('sale_user');
+  const chip = $('#userChip');
+  chip.textContent = name || 'Sign in';
+  chip.dataset.initial = name ? name.trim().charAt(0).toUpperCase() : '?';
+}
+$('#userChip').onclick = () => showLogin('');
+
+// ---------------- Tabs ----------------
+function setTab(tab) {
+  state.tab = tab;
+  $$('#tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
+  ['convert', 'history', 'settings'].forEach((t) => $('#tab-' + t).classList.toggle('hidden', t !== tab));
+  renderSelBar();
+  if (tab === 'history') loadHistory();
+}
+$$('#tabs button').forEach((b) => { b.onclick = () => setTab(b.dataset.tab); });
+function renderConfig() {
+  const sh = state.config && state.config.shopify;
+  if (sh && !sh.connected) $('#searchMsg').innerHTML = `<div class="bad-box">Shopify is not connected. ${esc(sh.error)}</div>`;
+}
+function refreshCurrent() {
+  if (state.tab === 'history') loadHistory();
+  else if (state.pendingLink) { const q = state.pendingLink; state.pendingLink = ''; $('#q').value = q; search(true); }
+}
+
+// ---------------- Search ----------------
+async function search(openAll) {
+  if (state.busy) return;
+  state.query = $('#q').value.trim();
+  const isLinks = /https?:\/\//i.test(state.query);
+  $('#searchMsg').innerHTML = '<span class="spin"></span> Searching…';
+  $('#btnSearch').disabled = true;
+  try {
+    const r = await api('search', { text: state.query });
+    state.products = r.products; state.next = r.next; state.previews = [];
+    state.selected = new Set(isLinks ? r.products.map((p) => p.id) : []);
+    const missing = r.notFound || [];
+    $('#searchMsg').innerHTML = missing.length ? `<div class="bad-box">Not found: ${missing.map(esc).join('<br>')}</div>` : (r.products.length ? '' : 'No pre-order products found.');
+    renderResults(); renderPreviews();
+    if (openAll && isLinks && r.products.length) await review();
+  } catch (e) {
+    $('#searchMsg').innerHTML = `<span class="err">${esc(e.message)}</span>`;
+  } finally { $('#btnSearch').disabled = false; }
+}
+$('#searchForm').onsubmit = (e) => { e.preventDefault(); search(false); };
+$('#q').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); search(false); } });
+
+function renderResults() {
+  const box = $('#results');
+  if (!state.products.length || state.previews.length) { box.innerHTML = ''; renderSelBar(); return; }
+  box.innerHTML = `<div class="table-wrap" style="margin-top:16px"><table class="grid"><thead><tr>
+      <th class="ck"></th><th></th><th>Product</th><th class="hide-sm">Vendor</th><th class="num">Total stock</th></tr></thead><tbody>${state.products.map((p) => `
+      <tr class="click ${state.selected.has(p.id) ? 'sel' : ''}" data-id="${esc(p.id)}">
+        <td class="ck"><input type="checkbox" aria-label="Select ${esc(p.title)}" ${state.selected.has(p.id) ? 'checked' : ''} /></td>
+        <td style="width:52px;padding-right:0">${p.image ? `<img class="thumb" loading="lazy" alt="" src="${esc(p.image)}" />` : '<span class="thumb"></span>'}</td>
+        <td><div class="pname">${esc(p.title)}</div>${p.status !== 'ACTIVE' ? `<span class="tag">${esc(p.status.toLowerCase())}</span>` : ''}</td>
+        <td class="hide-sm">${esc(p.vendor)}</td><td class="num">${esc(p.totalInventory)}</td></tr>`).join('')}</tbody></table></div>
+    ${state.next ? '<div style="text-align:center;margin-top:12px"><button class="btn" type="button" id="btnMore">Load more</button></div>' : ''}`;
+  $$('tr.click', box).forEach((tr) => {
+    tr.onclick = () => {
+      const id = tr.dataset.id;
+      if (state.selected.has(id)) state.selected.delete(id);
+      else if (state.selected.size >= MAX_REVIEW) toast(`At most ${MAX_REVIEW} products at a time.`, 'bad');
+      else state.selected.add(id);
+      tr.classList.toggle('sel', state.selected.has(id));
+      $('input', tr).checked = state.selected.has(id);
+      renderSelBar();
+    };
+  });
+  const more = $('#btnMore', box);
+  if (more) more.onclick = async () => {
+    more.disabled = true;
+    try {
+      const r = await api('search', { text: state.query, after: state.next });
+      const have = new Set(state.products.map((p) => p.id));
+      state.products.push(...r.products.filter((p) => !have.has(p.id))); state.next = r.next;
+      renderResults();
+    } catch (e) { more.disabled = false; toast(e.message, 'bad'); }
+  };
+  renderSelBar();
+}
+
+// ---------------- Preview ----------------
+async function review() {
+  const ids = state.products.filter((p) => state.selected.has(p.id)).map((p) => p.id);
+  state.previews = ids.map((id) => ({ id, title: state.products.find((p) => p.id === id).title, state: 'loading', prices: {} }));
+  renderResults(); renderPreviews();
+  window.scrollTo(0, 0);
+  for (const p of state.previews.slice()) await loadPreview(p);
+}
+async function loadPreview(p) {
+  Object.assign(p, { state: 'loading', error: '', prices: {} });
+  renderPreview(p);
+  try {
+    const r = await api('preview', { productId: p.id });
+    Object.assign(p, r, { state: 'ready' });
+    // Anything that needs a look is not ticked by itself
+    p.on = !r.plan.blockers.length && !r.plan.warnings.length;
+  } catch (e) { p.state = 'error'; p.error = e.message; p.on = false; }
+  renderPreview(p); renderSelBar();
+}
+const cardId = (p) => 'pv' + numericId(p.id);
+function renderPreviews() {
+  $('#previews').innerHTML = state.previews.length
+    ? `<div class="row" style="margin-top:16px"><button class="btn small" type="button" id="btnBack">← Back to list</button><span class="small muted">Nothing changes until you press Convert. Products with a yellow note are not ticked; check them first.</span></div>
+      ${state.previews.map((p) => `<div class="card pv" id="${cardId(p)}"></div>`).join('')}` : '';
+  const back = $('#btnBack');
+  if (back) back.onclick = () => {
+    if (state.busy) return;
+    const done = new Set(state.previews.filter((p) => p.state === 'done').map((p) => p.id));
+    state.products = state.products.filter((p) => !done.has(p.id));
+    done.forEach((id) => state.selected.delete(id));
+    state.previews = []; renderPreviews(); renderResults();
+  };
+  state.previews.forEach(renderPreview);
+  renderSelBar();
+}
+function unitsHtml(inv) {
+  const n = -inv.total;
+  return `<div class="count">${n}</div><div class="small muted">stock ${inv.total} = pay in full ${inv.full} + deposit ${inv.deposit}</div>`;
+}
+function notesHtml(list) { return list && list.length ? `<div class="note-box">⚠ Please check:<br>${list.map(esc).join('<br>')}</div>` : ''; }
+const change = (from, to) => `<span class="strike">${esc(from)}</span> → <b>${esc(to)}</b>`;
+
+function renderPreview(p) {
+  const card = $('#' + cardId(p));
+  if (!card) return;
+  card.className = 'card pv' + (p.state === 'done' ? ' done' : p.state === 'fail' || p.state === 'error' ? ' fail' : '');
+  const link = adminUrl(p.id);
+  const head = (left, right) => `<div class="pv-head">${left}<div class="grow"><div class="pname">${esc(p.title)}</div>${link ? `<a class="small" href="${esc(link)}" target="_blank" rel="noopener">Open in Shopify ↗</a>` : ''}</div>${right || ''}</div>`;
+  if (p.state === 'loading' || p.state === 'working') { card.innerHTML = head('<span class="spin"></span>', `<span class="small muted">${p.state === 'working' ? 'Converting…' : 'Reading…'}</span>`); return; }
+  if (p.state === 'done') {
+    card.innerHTML = head('', '<span class="tag ok">Converted</span>') + `<div class="stack"><div>${unitsHtml(p.record.inventory)}<div class="small"><b>Pre-ordered units.</b> Now set the stock in Shopify. This number is also saved in History.</div></div>${notesHtml(p.record.notes)}</div>`;
+    return;
+  }
+  if (p.state === 'error' || p.state === 'fail') {
+    card.innerHTML = head('', '<span class="tag bad">Not finished</span>') + `<div class="stack"><div class="bad-box">${esc(p.error)}</div><div>${p.record
+      ? '<button class="btn small" type="button" data-a="history">Open History to retry or undo</button>' : '<button class="btn small" type="button" data-a="again">Review again</button>'}</div></div>`;
+    const again = $('[data-a=again]', card); if (again) again.onclick = () => loadPreview(p);
+    const hist = $('[data-a=history]', card); if (hist) hist.onclick = () => setTab('history');
+    return;
+  }
+  const plan = p.plan;
+  const blocked = plan.blockers.length > 0;
+  const same = '<span class="muted">no change</span>';
+  const priceRows = plan.variants.map((v, i) => `<div class="row" style="margin-bottom:4px">${v.label ? `<span>${esc(v.label)}</span>` : ''}
+      <span class="strike">${fmtMoney(v.oldPrice)}</span> → $<input class="inp money" inputmode="decimal" data-price="${i}" aria-label="New price ${esc(v.label)}" value="${esc(v.id in p.prices ? p.prices[v.id] : v.price || '')}" />
+      <span class="small muted">compare-at ${v.oldCompareAtPrice ? fmtMoney(v.oldCompareAtPrice) + ' → blank' : 'blank'}</span></div>`).join('');
+  const d = plan.description;
+  card.innerHTML = head(`<input type="checkbox" aria-label="Convert ${esc(p.title)}" ${p.on ? 'checked' : ''} ${blocked ? 'disabled' : ''} />`, blocked ? '<span class="tag bad">Cannot convert</span>' : plan.warnings.length ? '<span class="tag warn">Check first</span>' : '<span class="tag ok">Ready</span>') + `
+    <div class="stack">${blocked ? `<div class="bad-box">${plan.blockers.map(esc).join('<br>')}</div>` : ''}${notesHtml(plan.warnings)}</div>
+    <div class="pv-body"><div><dl>
+      <dt>Pre-ordered units</dt><dd>${unitsHtml(plan.inventory)}</dd>
+      <dt>Price</dt><dd>${priceRows}</dd>
+      <dt>Payment option</dt><dd>${plan.option ? `delete "${esc(plan.option.name)}" <div class="small muted">keep SKU ${esc(plan.variants.map((v) => v.sku || '(none)').join(', '))}${plan.deleteVariants.length ? `; delete ${esc(plan.deleteVariants.map((v) => v.title).join(', '))}` : ''}</div>` : same}</dd>
+      <dt>Sell when out of stock</dt><dd>${plan.variants.some((v) => v.oldInventoryPolicy === 'CONTINUE') ? change('on', 'off') : 'off'}</dd>
+      <dt>Shipping</dt><dd>${plan.variants.some((v) => !v.oldRequiresShipping) ? change('off', 'on') : 'on'}</dd>
+      <dt>Theme template</dt><dd>${plan.resetTemplate ? change(plan.oldTemplate, 'default') : same}</dd>
+      <dt>Remove tags</dt><dd>${plan.removeTags.length ? plan.removeTags.map((t) => `<span class="tag bad">${esc(t)}</span>`).join(' ') : same}</dd>
+      <dt>Sales channels</dt><dd>${plan.channels.map((c) => `<div>${c.after ? '☑' : '☐'} ${esc(c.name)}${c.before !== c.after ? ` <span class="tag info">${c.after ? 'add' : 'remove'}</span>` : ''}</div>`).join('')}</dd>
+    </dl></div><div>
+      <div class="small muted" style="margin-bottom:6px">Description</div>
+      ${d.status === 'removed' ? `<div class="del">${d.removed.map(esc).join('<br>')}</div>` : `<div class="small">${d.status === 'none' ? 'No pre-order text found.' : 'Not changed.'}</div>`}
+      ${d.left.length ? `<div class="note-box" style="margin-top:6px">Still there: ${d.left.map(esc).join('<br>')}</div>` : ''}
+      <div class="keep"><b>${d.status === 'removed' ? 'Will start with:' : 'Starts with:'}</b><br>${d.keptStart.length ? d.keptStart.map((t) => esc(t.length > 220 ? t.slice(0, 220) + '…' : t)).join('<br>') : '(empty)'}</div>
+    </div></div>`;
+  $('input[type=checkbox]', card).onchange = (e) => { p.on = e.target.checked; renderSelBar(); };
+  $$('[data-price]', card).forEach((el) => { el.oninput = () => { p.prices[plan.variants[el.dataset.price].id] = el.value.trim(); }; });
+}
+
+// ---------------- Convert ----------------
+const chosen = () => state.previews.filter((p) => p.state === 'ready' && p.on);
+function renderSelBar() {
+  const reviewing = state.previews.length > 0;
+  const n = reviewing ? chosen().length : state.selected.size;
+  $('#selBar').classList.toggle('hidden', state.tab !== 'convert' || !n || state.busy);
+  $('#selText').textContent = `${n} selected`;
+  $('#selClear').classList.toggle('hidden', reviewing);
+  $('#selGo').textContent = reviewing ? 'Convert to in stock…' : 'Review changes';
+}
+$('#selClear').onclick = () => { state.selected.clear(); renderResults(); };
+$('#selGo').onclick = () => {
+  if (!state.previews.length) { review(); return; }
+  const list = chosen();
+  const bad = list.find((p) => Object.values(p.prices).some((v) => !/^\d{1,6}(\.\d{1,2})?$/.test(v) || Number(v) <= 0));
+  if (bad) { toast('Please enter a valid price: ' + bad.title, 'bad'); return; }
+  const m = modal({
+    title: `Convert ${list.length} product${list.length > 1 ? 's' : ''} to in stock?`, narrow: true,
+    body: '<div>This changes the live products in Shopify now. The products will show as sold out until you set the stock.</div>',
+    foot: '<button class="btn" type="button" data-a="no">Cancel</button><button class="btn sale" type="button" data-a="yes">Convert</button>'
+  });
+  $('[data-a=no]', m.foot).onclick = m.close;
+  $('[data-a=yes]', m.foot).onclick = () => { m.close(); convertAll(list); };
+};
+async function convertAll(list) {
+  if (state.busy) return;
+  state.busy = true;
+  renderSelBar();
+  let ok = 0;
+  for (const p of list) {
+    p.state = 'working'; renderPreview(p);
+    try {
+      p.record = await api('convert', { productId: p.id, fingerprint: p.fingerprint, prices: p.prices });
+      p.state = p.record.status === 'DONE' ? 'done' : 'fail';
+      p.error = p.record.error;
+      if (p.state === 'done') ok += 1;
+    } catch (e) {
+      p.state = 'fail';
+      p.error = e.message + (e.code === 'NETWORK' ? ' The conversion may still have run: check History.' : '');
+    }
+    renderPreview(p);
+  }
+  state.busy = false;
+  renderSelBar();
+  toast(`${ok} of ${list.length} converted.`, ok === list.length ? 'ok' : 'bad');
+}
+window.addEventListener('beforeunload', (e) => { if (state.busy) e.preventDefault(); });
+
+// ---------------- History ----------------
+const RECORD_STATES = { RUNNING: ['Not finished', 'warn'], DONE: ['Converted', 'ok'], ERROR: ['Failed', 'bad'], UNDOING: ['Undo not finished', 'warn'], UNDONE: ['Undone', ''], UNDO_ERROR: ['Undo failed', 'bad'] };
+async function loadHistory(more) {
+  const box = $('#tab-history');
+  if (!more) box.innerHTML = '<div class="empty"><span class="spin"></span></div>';
+  try {
+    const r = await api('history', { before: more ? state.records[state.records.length - 1].id : 0 });
+    state.records = more ? state.records.concat(r.records) : r.records;
+    state.more = r.more;
+    renderHistory();
+  } catch (e) { if (more) toast(e.message, 'bad'); else box.innerHTML = `<div class="empty err">${esc(e.message)}</div>`; }
+}
+function renderHistory() {
+  const box = $('#tab-history');
+  if (!state.records.length) { box.innerHTML = '<div class="empty">No conversions yet.</div>'; return; }
+  box.innerHTML = `<div class="table-wrap"><table class="grid"><thead><tr><th>Product</th><th class="num">Pre-ordered</th><th class="num">Price</th><th>Status</th><th>By</th><th></th></tr></thead><tbody>${state.records.map((r) => {
+    const [label, kind] = RECORD_STATES[r.status] || [r.status, ''];
+    const open = !['DONE', 'UNDONE'].includes(r.status);
+    return `<tr><td><a class="pname" href="${esc(adminUrl(r.productId))}" target="_blank" rel="noopener">${esc(r.title)}</a>
+        ${r.error ? `<div class="err">${esc(r.error)}</div>` : ''}${r.notes.length ? `<div class="small" style="color:var(--warn)">⚠ ${r.notes.map(esc).join('<br>')}</div>` : ''}</td>
+      <td class="num"><b>${-r.inventory.total}</b><div class="psub nowrap">full ${r.inventory.full} · deposit ${r.inventory.deposit}</div></td>
+      <td class="num nowrap">${r.prices.map((v) => `${v.label ? esc(v.label) + ': ' : ''}${fmtMoney(v.from)} → ${fmtMoney(v.to)}`).join('<br>')}</td>
+      <td><span class="tag ${kind}">${esc(r.busy ? 'Working…' : label)}</span></td>
+      <td>${esc(r.by)}<div class="psub nowrap">${esc(fmtTime(r.at))}</div>${r.undoneBy ? `<div class="psub">undo: ${esc(r.undoneBy)} ${esc(fmtTime(r.undoneAt))}</div>` : ''}</td>
+      <td class="nowrap">${open ? `<button class="btn small" type="button" data-act="retry" data-id="${r.id}">Retry</button> ` : ''}${r.status === 'UNDONE' || r.status.startsWith('UNDO') ? '' : `<button class="btn small danger" type="button" data-act="undo" data-id="${r.id}">Undo</button>`}</td></tr>`;
+  }).join('')}</tbody></table></div>${state.more ? '<div style="text-align:center;margin-top:12px"><button class="btn" type="button" id="histMore">Load more</button></div>' : ''}`;
+  if (state.more) $('#histMore').onclick = () => loadHistory(true);
+  $$('[data-act]', box).forEach((b) => { b.onclick = () => (b.dataset.act === 'undo' ? confirmUndo(Number(b.dataset.id)) : act('retry', Number(b.dataset.id))); });
+}
+function confirmUndo(id) {
+  const r = state.records.find((x) => x.id === id);
+  const m = modal({
+    title: 'Put back to pre-order?', narrow: true,
+    body: `<div><b>${esc(r.title)}</b></div><div>Price, payment option, tags, template, description and sales channels go back to how they were.</div>
+      <div class="note-box">The deposit variant is created again as a new variant: past orders are not linked to it, and its stock (${esc(r.inventory.deposit)}) must be entered by hand.</div>`,
+    foot: '<button class="btn" type="button" data-a="no">Cancel</button><button class="btn danger" type="button" data-a="yes">Undo conversion</button>'
+  });
+  $('[data-a=no]', m.foot).onclick = m.close;
+  $('[data-a=yes]', m.foot).onclick = () => { m.close(); act('undo', id); };
+}
+async function act(fn, id) {
+  $$('#tab-history [data-act]').forEach((b) => { b.disabled = true; });
+  try {
+    const r = await api(fn, { id });
+    state.records = state.records.map((x) => (x.id === id ? r : x));
+    toast(r.error || (r.status === 'UNDONE' ? 'Undone.' : 'Converted.'), r.error ? 'bad' : 'ok');
+  } catch (e) { toast(e.message, 'bad'); }
+  renderHistory();
+}
+
+// ---------------- Settings ----------------
+$('#shopifyTest').onclick = async () => {
+  const out = $('#shopifyTestResult');
+  out.innerHTML = '<span class="spin"></span>';
+  try {
+    const r = await api('shopifyTest');
+    out.innerHTML = `<span class="tag ok">OK</span> Sales channels: ${r.channels.map((c) => esc(c) + (c.trim().toLowerCase() === 'shop' ? ' (will be unticked)' : '')).join(', ')}`;
+  } catch (e) { out.innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+};
+$('#bookmarklet').href = `javascript:void(window.open(${JSON.stringify(location.origin + '/instock')}+'?q='+encodeURIComponent(location.origin+location.pathname)))`;
+$('#bookmarklet').onclick = (e) => { e.preventDefault(); toast('Drag this button to your bookmarks bar.'); };
+
+// ---------------- Start ----------------
+renderUser();
+{
+  // Opened from the browser button: only product links are accepted
+  const q = new URLSearchParams(location.search).get('q') || '';
+  if (/^https:\/\/\S+$/.test(q)) state.pendingLink = q;
+  if (location.search) history.replaceState(null, '', location.pathname);
+}
+(async () => {
+  if (!store('sale_user')) { showLogin(''); return; }
+  try {
+    state.config = await api('ping');
+    renderConfig();
+    refreshCurrent();
+  } catch (e) {
+    if (e.code !== 'ACCESS' && e.code !== 'NEED_USER') $('#searchMsg').innerHTML = `<span class="err">${esc(e.message)}</span>`;
+  }
+})();
+</script>
+</body>
+</html>
