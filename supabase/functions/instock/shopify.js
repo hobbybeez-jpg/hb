@@ -15,7 +15,7 @@ export const QUERIES = {
     }
   }`,
   publications: `query InstockPublications { publications(first: 50, catalogType: APP) { nodes { id name } } }`,
-  product: `query InstockProduct($id: ID!, $location: ID!, $withLocation: Boolean!) {
+  product: `query InstockProduct($id: ID!, $location: ID!, $withLocation: Boolean!, $renfrew: ID!, $withRenfrew: Boolean!) {
     product(id: $id) {
       id title handle status tags templateSuffix descriptionHtml
       options { id name position values }
@@ -23,7 +23,7 @@ export const QUERIES = {
         nodes {
           id title sku barcode price compareAtPrice inventoryPolicy inventoryQuantity taxable
           selectedOptions { name value }
-          inventoryItem { id requiresShipping tracked inventoryLevel(locationId: $location) @include(if: $withLocation) { quantities(names: ["available"]) { quantity } } }
+          inventoryItem { id requiresShipping tracked inventoryLevel(locationId: $location) @include(if: $withLocation) { quantities(names: ["available"]) { quantity } } renfrew: inventoryLevel(locationId: $renfrew) @include(if: $withRenfrew) { quantities(names: ["available"]) { quantity } } }
         }
         pageInfo { hasNextPage }
       }
@@ -68,9 +68,14 @@ const activate = (key) => `mutation InstockActivate($item: ID!, $location: ID!, 
 QUERIES.setQuantity = setQuantity('00000000-0000-0000-0000-000000000000');
 QUERIES.activate = activate('00000000-0000-0000-0000-000000000000');
 
-// locationId: the location whose stock is shown and can be set ('' = none)
-export function instockShopify(client, locationId) {
-  const location = /^\d+$/.test(locationId || '') ? 'gid://shopify/Location/' + locationId : /^gid:\/\/shopify\/Location\/\d+$/.test(locationId || '') ? locationId : '';
+const locationGid = (id) => (/^\d+$/.test(id || '') ? 'gid://shopify/Location/' + id : /^gid:\/\/shopify\/Location\/\d+$/.test(id || '') ? id : '');
+const NO_LOCATION = 'gid://shopify/Location/0';
+const available = (level) => (level ? level.quantities[0].quantity : null);
+
+// locationId: Marine Drive, renfrewId: Renfrew ('' = not set up)
+export function instockShopify(client, locationId, renfrewId) {
+  const location = locationGid(locationId);
+  const renfrew = locationGid(renfrewId);
   async function mutate(query, variables) {
     const data = await client.graphql(query, variables);
     const errors = (Object.values(data)[0] || {}).userErrors || [];
@@ -82,6 +87,9 @@ export function instockShopify(client, locationId) {
   });
   return {
     hasLocation: !!location,
+    hasRenfrew: !!renfrew,
+    location,
+    renfrew,
     async search(q, after) {
       const { products } = await client.graphql(QUERIES.search, { q, after: after || null });
       return { products: products.nodes.map(summary), next: products.pageInfo.hasNextPage ? products.pageInfo.endCursor : '' };
@@ -94,15 +102,15 @@ export function instockShopify(client, locationId) {
       return (await client.graphql(QUERIES.publications)).publications.nodes;
     },
     async getProduct(id) {
-      const { product: p } = await client.graphql(QUERIES.product, { id, location: location || 'gid://shopify/Location/0', withLocation: !!location });
+      const { product: p } = await client.graphql(QUERIES.product, { id, location: location || NO_LOCATION, withLocation: !!location, renfrew: renfrew || NO_LOCATION, withRenfrew: !!renfrew });
       if (!p) return null;
       const { variants, resourcePublicationsV2: pubs, ...rest } = p;
       return {
         ...rest,
         variants: variants.nodes.map(({ inventoryItem, ...v }) => ({ 
           ...v, inventoryItemId: inventoryItem.id, requiresShipping: inventoryItem.requiresShipping, tracked: inventoryItem.tracked,
-          // available at the location; null = not stocked there
-          locationQuantity: inventoryItem.inventoryLevel ? inventoryItem.inventoryLevel.quantities[0].quantity : null
+          // available at Marine Drive / Renfrew; null = not stocked there
+          locationQuantity: available(inventoryItem.inventoryLevel), renfrewQuantity: available(inventoryItem.renfrew)
         })),
         moreVariants: variants.pageInfo.hasNextPage,
         publishedOn: pubs.nodes.filter((r) => r.isPublished).map((r) => r.publication.id),
@@ -118,10 +126,10 @@ export function instockShopify(client, locationId) {
     publish: (id, publicationIds) => mutate(QUERIES.publish, { id, input: publicationIds.map((publicationId) => ({ publicationId })) }),
     unpublish: (id, publicationIds) => mutate(QUERIES.unpublish, { id, input: publicationIds.map((publicationId) => ({ publicationId })) }),
     // before: the quantity seen in the preview; Shopify refuses when it changed since. null = not stocked there yet
-    setStock: (inventoryItemId, quantity, before) => (before === null
-      ? mutate(activate(crypto.randomUUID()), { item: inventoryItemId, location, available: quantity })
+    setStock: (locationId, inventoryItemId, quantity, before) => (before === null
+      ? mutate(activate(crypto.randomUUID()), { item: inventoryItemId, location: locationId, available: quantity })
       : mutate(setQuantity(crypto.randomUUID()), {
-        input: { name: 'available', reason: 'correction', quantities: [{ inventoryItemId, locationId: location, quantity, changeFromQuantity: before }] }
+        input: { name: 'available', reason: 'correction', quantities: [{ inventoryItemId, locationId, quantity, changeFromQuantity: before }] }
       })),
     addTags: client.addTags,
     removeTags: client.removeTags

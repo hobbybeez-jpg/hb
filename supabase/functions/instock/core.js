@@ -19,7 +19,7 @@ export async function handle(db, fn, args, ctx) {
   const action = Object.prototype.hasOwnProperty.call(ACTIONS, fn) ? ACTIONS[fn] : null;
   if (!action) throw new UserError('Unknown action: ' + fn);
   const context = {
-    code: String(ctx.code || ''), user: cleanText(ctx.user, 40), client: cleanText(ctx.client, 64), shopify: ctx.shopify || null, locationId: String(ctx.locationId || '').trim()
+    code: String(ctx.code || ''), user: cleanText(ctx.user, 40), client: cleanText(ctx.client, 64), shopify: ctx.shopify || null, locationId: String(ctx.locationId || '').trim(), renfrewId: String(ctx.renfrewId || '').trim()
   };
   try {
     await db.transaction(async (tx) => {
@@ -36,7 +36,7 @@ export async function handle(db, fn, args, ctx) {
 }
 
 function shopifyOf(ctx) {
-  return instockShopify(requireShopify(ctx), ctx.locationId);
+  return instockShopify(requireShopify(ctx), ctx.locationId, ctx.renfrewId);
 }
 
 function productGid(value) {
@@ -111,8 +111,12 @@ async function applyConversion(api, product, plan) {
   await setChannels(api, product.id, plan.publish, plan.unpublish, notes);
   if (plan.removeTags.length) await api.removeTags(product.id, plan.removeTags);
   // Last, so a conversion that stopped half way never leaves stock for sale
-  for (const v of plan.variants.filter((x) => x.stock != null)) {
-    try { await api.setStock(v.inventoryItemId, v.stock, v.oldStock); } catch (e) { notes.push(`Could not set the stock: ${shopifyMessage(e)}`); }
+  const stock = plan.variants.flatMap((v) => [
+    ...(v.resetRenfrew ? [['Renfrew', api.renfrew, v, 0, v.oldRenfrew]] : []),
+    ...(v.stock != null ? [['Marine Drive', api.location, v, v.stock, v.oldStock]] : [])
+  ]);
+  for (const [name, locationId, v, quantity, before] of stock) {
+    try { await api.setStock(locationId, v.inventoryItemId, quantity, before); } catch (e) { notes.push(`Could not set the stock at ${name}: ${shopifyMessage(e)}`); }
   }
   const after = await api.getProduct(product.id);
   if (!after) throw new UserError('This product is not in Shopify anymore.');
@@ -150,6 +154,9 @@ async function applyUndo(api, product, before, plan, afterHtml) {
   for (const v of kept.filter((x) => x.stock != null)) {
     notes.push(`Stock at Marine Drive${v.label ? ` (${v.label})` : ''} was set to ${v.stock} by the conversion (${v.oldStock == null ? 'not stocked' : v.oldStock} before). It was not changed back.`);
   }
+  for (const v of kept.filter((x) => x.resetRenfrew)) {
+    notes.push(`Stock at Renfrew${v.label ? ` (${v.label})` : ''} was set to 0 by the conversion (${v.oldRenfrew} before). It was not changed back.`);
+  }
   await api.updateVariants(product.id, kept.map((v) => ({
     id: v.id, price: v.oldPrice, compareAtPrice: v.oldCompareAtPrice, inventoryPolicy: v.oldInventoryPolicy, inventoryItem: { requiresShipping: v.oldRequiresShipping }
   })));
@@ -176,6 +183,7 @@ function recordOut(r) {
     id: Number(r.id), productId: r.product_id, title: r.title, status: r.status, notes: r.notes || [], error: r.error || '', busy: !!r.busy,
     inventory: r.plan.inventory, prices: r.plan.variants.map((v) => ({ label: v.label, from: v.oldPrice, to: v.price })),
     stock: r.plan.variants.filter((v) => v.stock != null).map((v) => ({ label: v.label, from: v.oldStock, to: v.stock })),
+    renfrew: r.plan.variants.filter((v) => v.resetRenfrew).map((v) => ({ label: v.label, from: v.oldRenfrew, to: 0 })),
     by: r.by_name || '', at: r.created_at, finishedAt: r.finished_at, undoneBy: r.undone_by || '', undoneAt: r.undone_at
   };
 }
@@ -228,6 +236,7 @@ const ACTIONS = {
     const missing = ['write_products', 'write_publications', 'write_inventory'].filter((s) => !have.includes(s));
     if (missing.length) throw new UserError(`The Shopify app is missing these access scopes: ${missing.join(', ')}.`);
     if (!api.hasLocation) throw new UserError('The secret SHOPIFY_FROM_LOCATION_ID (Marine Drive location ID) is missing in Supabase.');
+    if (!api.hasRenfrew) throw new UserError('The secret SHOPIFY_TO_LOCATION_ID (Renfrew location ID) is missing in Supabase.');
     return { channels: publications.map((p) => p.name) };
   },
 

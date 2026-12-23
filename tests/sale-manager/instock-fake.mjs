@@ -49,7 +49,7 @@ export function fakeClient(list) {
     InstockSetQuantity({ input }) {
       const q = input.quantities[0];
       const v = Object.values(products).flatMap((p) => p.variants).find((x) => x.inventoryItem.id === q.inventoryItemId);
-      const level = v.inventoryItem.inventoryLevel.quantities[0];
+      const level = v.inventoryItem[q.locationId.endsWith('/666') ? 'renfrew' : 'inventoryLevel'].quantities[0];
       if (level.quantity !== q.changeFromQuantity) return 'stale quantity';
       v.inventoryQuantity += q.quantity - level.quantity;
       level.quantity = q.quantity;

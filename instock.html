@@ -215,6 +215,7 @@
         <li>Deletes the deposit variant and the Payment Option. The "Pay in full" variant stays (same SKU and barcode).</li>
         <li>Price: the Regular Price in the description, or the price you type; compare-at price is cleared.</li>
         <li>Stock at Vancouver (Marine Drive): set to the number you type. Blank = no change.</li>
+        <li>Stock at Vancouver (Renfrew): a number below 0 is set to 0. Stock above 0 is not changed.</li>
         <li>Unticks "Sell when out of stock" and ticks shipping.</li>
       </ol>
       <div class="small muted" style="margin-top:8px">Stock at other locations and the title are not changed. Every product is backed up first; see History to undo.</div>
@@ -491,7 +492,7 @@ function renderPreview(p) {
   const head = (left, right) => `<div class="pv-head">${left}<div class="grow"><div class="pname">${esc(p.title)}</div>${link ? `<a class="small" href="${esc(link)}" target="_blank" rel="noopener">Open in Shopify ↗</a>` : ''}</div>${right || ''}</div>`;
   if (p.state === 'loading' || p.state === 'working') { card.innerHTML = head('<span class="spin"></span>', `<span class="small muted">${p.state === 'working' ? 'Converting…' : 'Reading…'}</span>`); return; }
   if (p.state === 'done') {
-    card.innerHTML = head('', '<span class="tag ok">Converted</span>') + `<div class="stack"><div>${unitsHtml(p.record.inventory)}<div class="small"><b>Pre-ordered units</b> (also saved in History). ${p.record.stock.length ? 'Stock at Vancouver (Marine Drive): ' + stockText(p.record.stock) : 'Now set the stock in Shopify.'}</div></div>${notesHtml(p.record.notes)}</div>`;
+    card.innerHTML = head('', '<span class="tag ok">Converted</span>') + `<div class="stack"><div>${unitsHtml(p.record.inventory)}<div class="small"><b>Pre-ordered units</b> (also saved in History). ${p.record.stock.length ? 'Stock at Vancouver (Marine Drive): ' + stockText(p.record.stock) : 'Now set the stock in Shopify.'}${(p.record.renfrew || []).length ? '. Renfrew: ' + stockText(p.record.renfrew) : ''}</div></div>${notesHtml(p.record.notes)}</div>`;
     return;
   }
   if (p.state === 'error' || p.state === 'fail') {
@@ -509,7 +510,7 @@ function renderPreview(p) {
       <span class="small muted">compare-at ${v.oldCompareAtPrice ? fmtMoney(v.oldCompareAtPrice) + ' → blank' : 'blank'}</span></div>`).join('');
   const stockRows = p.hasLocation ? plan.variants.map((v, i) => `<div class="row" style="margin-bottom:4px">${v.label ? `<span>${esc(v.label)}</span>` : ''}
       <span>${v.oldStock == null ? 'not stocked' : esc(v.oldStock)}</span> → <input class="inp money" inputmode="numeric" placeholder="no change" data-stock="${i}" aria-label="Stock at Vancouver (Marine Drive) ${esc(v.label)}" value="${esc(p.stock[v.id] || '')}" /></div>`).join('')
-      + '<div class="small muted">Available to sell, after taking off the pre-ordered units. Blank = no change.</div>' : '<span class="muted">Location not set up</span>';
+      + '<div class="small muted">Available to sell, after taking off the pre-ordered units. Blank = no change.</div>' + `<div>Total after: <b data-total></b></div>` : '<span class="muted">Location not set up</span>';
   const d = plan.description;
   card.innerHTML = head(`<input type="checkbox" aria-label="Convert ${esc(p.title)}" ${p.on ? 'checked' : ''} ${blocked ? 'disabled' : ''} />`, blocked ? '<span class="tag bad">Cannot convert</span>' : plan.warnings.length ? '<span class="tag warn">Check first</span>' : '<span class="tag ok">Ready</span>') + `
     <div class="stack">${blocked ? `<div class="bad-box">${plan.blockers.map(esc).join('<br>')}</div>` : ''}${notesHtml(plan.warnings)}</div>
@@ -517,6 +518,7 @@ function renderPreview(p) {
       <dt>Pre-ordered units</dt><dd>${unitsHtml(plan.inventory)}</dd>
       <dt>Price</dt><dd>${priceRows}</dd>
       <dt>Stock at Vancouver (Marine Drive)</dt><dd>${stockRows}</dd>
+      <dt>Stock at Vancouver (Renfrew)</dt><dd>${plan.variants.map((v) => `<div>${v.label ? esc(v.label) + ': ' : ''}${v.oldRenfrew == null ? 'not stocked' : v.resetRenfrew ? change(v.oldRenfrew, 0) : esc(v.oldRenfrew)}</div>`).join('')}</dd>
       <dt>Payment option</dt><dd>${plan.option ? `delete "${esc(plan.option.name)}" <div class="small muted">keep SKU ${esc(plan.variants.map((v) => v.sku || '(none)').join(', '))}${plan.deleteVariants.length ? `; delete ${esc(plan.deleteVariants.map((v) => v.title).join(', '))}` : ''}</div>` : same}</dd>
       <dt>Sell when out of stock</dt><dd>${plan.variants.some((v) => v.oldInventoryPolicy === 'CONTINUE') ? change('on', 'off') : 'off'}</dd>
       <dt>Shipping</dt><dd>${plan.variants.some((v) => !v.oldRequiresShipping) ? change('off', 'on') : 'on'}</dd>
@@ -530,7 +532,12 @@ function renderPreview(p) {
       <div class="keep"><b>${d.status === 'removed' ? 'Will start with:' : 'Starts with:'}</b><br>${d.keptStart.length ? d.keptStart.map((t) => esc(t.length > 220 ? t.slice(0, 220) + '…' : t)).join('<br>') : '(empty)'}</div>
     </div></div>`;
   $('input[type=checkbox]', card).onchange = (e) => { p.on = e.target.checked; renderSelBar(); };
-  $$('[data-stock]', card).forEach((el) => { el.oninput = () => { p.stock[plan.variants[el.dataset.stock].id] = el.value.trim(); }; });
+  const showTotal = () => {
+    const box = $('[data-total]', card);
+    if (box) box.textContent = plan.variants.reduce((n, v) => n + (/^-?\d+$/.test(p.stock[v.id] || '') ? Number(p.stock[v.id]) : v.oldStock || 0) + (v.resetRenfrew ? 0 : v.oldRenfrew || 0) + (v.otherStock || 0), 0);
+  };
+  showTotal();
+  $$('[data-stock]', card).forEach((el) => { el.oninput = () => { p.stock[plan.variants[el.dataset.stock].id] = el.value.trim(); showTotal(); }; });
   $$('[data-price]', card).forEach((el) => { el.oninput = () => { p.prices[plan.variants[el.dataset.price].id] = el.value.trim(); }; });
 }
 
@@ -605,7 +612,7 @@ function renderHistory() {
     const open = !['DONE', 'UNDONE'].includes(r.status);
     return `<tr><td><a class="pname" href="${esc(adminUrl(r.productId))}" target="_blank" rel="noopener">${esc(r.title)}</a>
         ${r.error ? `<div class="err">${esc(r.error)}</div>` : ''}${r.notes.length ? `<div class="small" style="color:var(--warn)">⚠ ${r.notes.map(esc).join('<br>')}</div>` : ''}</td>
-      <td class="num"><b>${-r.inventory.total}</b><div class="psub nowrap">full ${r.inventory.full} · deposit ${r.inventory.deposit}</div>${r.stock.length ? `<div class="psub">Marine Drive ${stockText(r.stock)}</div>` : ''}</td>
+      <td class="num"><b>${-r.inventory.total}</b><div class="psub nowrap">full ${r.inventory.full} · deposit ${r.inventory.deposit}</div>${r.stock.length ? `<div class="psub">Marine Drive ${stockText(r.stock)}</div>` : ''}${(r.renfrew || []).length ? `<div class="psub">Renfrew ${stockText(r.renfrew)}</div>` : ''}</td>
       <td class="num nowrap">${r.prices.map((v) => `${v.label ? esc(v.label) + ': ' : ''}${fmtMoney(v.from)} → ${fmtMoney(v.to)}`).join('<br>')}</td>
       <td><span class="tag ${kind}">${esc(r.busy ? 'Working…' : label)}</span></td>
       <td>${esc(r.by)}<div class="psub nowrap">${esc(fmtTime(r.at))}</div>${r.undoneBy ? `<div class="psub">undo: ${esc(r.undoneBy)} ${esc(fmtTime(r.undoneAt))}</div>` : ''}</td>

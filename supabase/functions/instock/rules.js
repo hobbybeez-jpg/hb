@@ -201,7 +201,10 @@ export function planConversion(product, publications, prices, stock) {
     const quantity = /^-?\d{1,5}$/.test(entry) ? Number(entry) : null;
     if (entry && quantity === null) blockers.push(`Please enter a whole number for the stock${label(v) ? ' of ' + label(v) : ''}.`);
     else if (entry && !v.tracked) blockers.push('Shopify does not track the stock of this product, so it cannot be set. Leave the stock blank.');
-    return { inventoryItemId: v.inventoryItemId, stock: quantity, oldStock: v.locationQuantity, id: v.id, label: label(v), sku: v.sku || '', barcode: v.barcode || '', price, oldPrice: v.price, oldCompareAtPrice: v.compareAtPrice, oldInventoryPolicy: v.inventoryPolicy, oldRequiresShipping: v.requiresShipping };
+    return { inventoryItemId: v.inventoryItemId, stock: quantity, oldStock: v.locationQuantity,
+      // Pre-orders counted at Renfrew would keep lowering the total: a number below 0 there goes to 0
+      oldRenfrew: v.renfrewQuantity, resetRenfrew: v.tracked && v.renfrewQuantity < 0, otherStock: (Number(v.inventoryQuantity) || 0) - (v.locationQuantity || 0) - (v.renfrewQuantity || 0),
+      id: v.id, label: label(v), sku: v.sku || '', barcode: v.barcode || '', price, oldPrice: v.price, oldCompareAtPrice: v.compareAtPrice, oldInventoryPolicy: v.inventoryPolicy, oldRequiresShipping: v.requiresShipping };
   });
 
   // Pre-ordered units: both variants together, normally 0 or negative
@@ -251,7 +254,7 @@ export function fingerprintSource(product, publications) {
 
 // Stock as shown in the preview: checked only when the user typed a new quantity
 export function stockSource(product) {
-  return JSON.stringify(product.variants.map((v) => [v.id, v.inventoryQuantity, v.locationQuantity]));
+  return JSON.stringify(product.variants.map((v) => [v.id, v.inventoryQuantity, v.locationQuantity, v.renfrewQuantity]));
 }
 
 // What did not end up as planned, read back from Shopify after the conversion
@@ -265,6 +268,7 @@ export function verifyConversion(product, plan) {
     if (v.compareAtPrice != null && Number(v.compareAtPrice) > 0) notes.push(`${name}compare-at price is still set.`);
     if (v.inventoryPolicy !== 'DENY') notes.push(`${name}"Sell when out of stock" is still on.`);
     if (want.stock != null && v.locationQuantity !== want.stock) notes.push(`${name}stock at Marine Drive is ${v.locationQuantity == null ? 'not set' : v.locationQuantity}, not ${want.stock}. Please check it in Shopify.`);
+    if (want.resetRenfrew && v.renfrewQuantity !== 0) notes.push(`${name}stock at Renfrew is ${v.renfrewQuantity == null ? 'not set' : v.renfrewQuantity}, not 0. Please check it in Shopify.`);
     if (!v.requiresShipping) notes.push(`${name}shipping is still off.`);
   }
   if (plan.option && product.options.some((o) => o.id === plan.option.id)) notes.push(`"${plan.option.name}" is still there.`);
