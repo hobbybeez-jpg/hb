@@ -1,17 +1,18 @@
 // Shopify calls of the In-Stock Converter, on top of the Sale Manager's client (same app and token).
 // Access scopes needed: read_products, write_products, read_inventory, write_inventory, read_publications, write_publications
 import { ShopifyError } from '../sale-manager/shopify.js';
+import { kindOf } from './rules.js';
 
 export const QUERIES = {
   search: `query InstockSearch($q: String!, $after: String) {
-    products(first: 50, after: $after, query: $q, sortKey: UPDATED_AT, reverse: true) {
-      nodes { id title vendor status tags totalInventory featuredMedia { preview { image { url(transform: { maxWidth: 96, maxHeight: 96 }) } } } }
+    products(first: 100, after: $after, query: $q, sortKey: UPDATED_AT, reverse: true) {
+      nodes { id title vendor status tags templateSuffix descriptionHtml totalInventory options(first: 3) { name values } featuredMedia { preview { image { url(transform: { maxWidth: 96, maxHeight: 96 }) } } } }
       pageInfo { hasNextPage endCursor }
     }
   }`,
   byIdentifier: `query InstockFind($identifier: ProductIdentifierInput!) {
     productByIdentifier(identifier: $identifier) {
-      id title vendor status tags totalInventory featuredMedia { preview { image { url(transform: { maxWidth: 96, maxHeight: 96 }) } } }
+      id title vendor status tags templateSuffix descriptionHtml totalInventory options(first: 3) { name values } featuredMedia { preview { image { url(transform: { maxWidth: 96, maxHeight: 96 }) } } }
     }
   }`,
   publications: `query InstockPublications { publications(first: 50, catalogType: APP) { nodes { id name } } }`,
@@ -82,7 +83,7 @@ export function instockShopify(client, locationId, renfrewId) {
     if (errors.length) throw new ShopifyError('Shopify: ' + errors.map((e) => e.message).join('; '));
   }
   const summary = (p) => ({
-    id: p.id, title: p.title, vendor: p.vendor || '', status: p.status, tags: p.tags, totalInventory: p.totalInventory,
+    kind: kindOf(p), id: p.id, title: p.title, vendor: p.vendor || '', status: p.status, tags: p.tags, totalInventory: p.totalInventory,
     image: (p.featuredMedia && p.featuredMedia.preview && p.featuredMedia.preview.image && p.featuredMedia.preview.image.url) || ''
   });
   return {

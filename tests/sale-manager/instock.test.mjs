@@ -47,9 +47,8 @@ test('敘述：不確定時不刪', () => {
 });
 
 test('搜尋與商品網址', () => {
-  assert.equal(searchQuery(''), '(tag:"Pre-Order" OR title:backorder*)');
-  assert.equal(searchQuery('', 'backorder'), 'title:backorder*');
-  assert.equal(searchQuery('joy OR "x', 'preorder'), 'tag:"Pre-Order" AND (joy* OR sku:joy* OR barcode:joy*) AND (x* OR sku:x* OR barcode:x*)');
+  assert.match(searchQuery(''), /^status:active,draft AND \(tag:"Pre-Order" OR .*has_only_default_variant:false OR inventory_total:<=0\)$/);
+  assert.equal(searchQuery('joy OR "x'), 'status:active,draft AND (joy* OR sku:joy* OR barcode:joy*) AND (x* OR sku:x* OR barcode:x*)');
   assert.equal(parseLinks('gundam'), null);
   assert.deepEqual(parseLinks('https://admin.shopify.com/store/hb/products/12?x=1\nhttps://hobby-bee.com/collections/a/products/fig-1 https://x.com/').map((l) => l.identifier),
     [{ id: 'gid://shopify/Product/12' }, { handle: 'fig-1' }, undefined]);
@@ -181,6 +180,26 @@ test('Backorder：改 template、標題、銷售管道，敘述和價格不動�
   assert.deepEqual([two.plan.kind, two.plan.newTitle, two.plan.warnings.length], ['backorder', null, 1]);
   await convert({}, '2');
   assert.equal(shopify.products['gid://shopify/Product/2'].descriptionHtml, SAMPLE);
+});
+
+test('搜尋：沒有 tag 和 [Pre-Order] 的預購也找得到，現貨不列', async () => {
+  const plain = { title: 'Figure', tags: [], templateSuffix: null, descriptionHtml: '<p>x</p>' };
+  const single = (n, extra) => Object.assign(backorder(n), plain, extra);
+  const { call, convert, shopify } = await world([
+    single(1), single(2),                                   // in stock: not listed
+    preorder(3, plain),                                     // only the Payment Option is left
+    single(4, { templateSuffix: 'pre-order' }), single(5, { descriptionHtml: SAMPLE }), single(6, { title: '[Pre-Order] Figure' }),
+    single(7, { templateSuffix: 'backorder' }), backorder(8)
+  ]);
+  const ids = async (args) => (await call('search', args)).products.map((p) => Number(p.id.split('/').pop()));
+  assert.deepEqual(await ids({ text: '' }), [3, 4, 5, 6, 7, 8]);
+  assert.deepEqual(await ids({ text: 'fig', kind: 'preorder' }), [3, 4, 5, 6]);
+  assert.deepEqual(await ids({ text: '', kind: 'backorder' }), [7, 8]);
+  // the store's automation does not run without the tag, so the title is changed here
+  const r = await convert({}, '6');
+  assert.deepEqual([r.status, r.notes, shopify.products['gid://shopify/Product/6'].title], ['DONE', [], 'Figure']);
+  assert.deepEqual((await convert({}, '3')).notes, []);
+  assert.deepEqual(await ids({ text: '', kind: 'preorder' }), [4, 5]);
 });
 
 test('沒勾 Renfrew 時勾選（庫存 0）；重試時不重複勾；沒設定 Renfrew 時不動', async () => {
