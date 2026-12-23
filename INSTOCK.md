@@ -18,6 +18,7 @@
 | Payment Option | 刪除 deposit 款式和整個選項；保留 Pay in full 款式（SKU、條碼不變），不再顯示 Pay in full 文字 |
 | 價格 | 預設為敘述裡的 Regular Price（沒有時用 compare-at price），預覽時可以手動改；compare-at 清空 |
 | Vancouver (Marine Drive) 庫存 | 預覽時填的數字；留空＝不改 |
+| Vancouver (Renfrew) 庫存 | 負數（記在 Renfrew 的預購）→ 0；0 或正數不改 |
 | Sell when out of stock | 取消勾選 |
 | Shipping | 勾選 |
 
@@ -29,7 +30,8 @@
 2. 勾選商品（一次最多 30 個）→ **Review changes**。
 3. 檢查預覽。**Pre-ordered units** 是總預購數量（Pay in full ＋ deposit 的庫存）。
    有黃色提醒的商品預設不勾選，確認沒問題再自己勾。
-4. 填 **Stock at Vancouver (Marine Drive)**：這是 **Available（可販售）** 的數量，已經扣掉預購。例如到貨 10 個、預購 7 個，填 3。
+4. 填 **Stock at Vancouver (Marine Drive)**：這是 **Available（可販售）** 的數量，已經扣掉預購（兩個地點合計）。例如到貨 10 個、預購 7 個，填 3。
+   **Total after** 是轉換後兩間店合計的可售數量。
    預覽後如果庫存有變動（例如剛好有新訂單），會要求重新預覽。
 5. **Convert to in stock…** → 確認。庫存留空的商品要自己到 Shopify 修改，改之前通常會顯示售完。預購數量在 **History** 也查得到。
 
@@ -46,7 +48,7 @@
 
 - **Retry**：中途失敗（例如 Shopify 斷線）時接著做完，已完成的步驟不會重做。
 - **Undo**：用備份改回預購。注意：deposit 款式是**重新建立**的，舊訂單不會連到新款式，它的庫存要自己填（畫面會顯示原本的數字）。
-  轉換後手動改過的敘述不會被覆蓋。轉換時填的 Marine Drive 庫存也不會改回，畫面會顯示原本的數字。
+  轉換後手動改過的敘述不會被覆蓋。轉換時改的 Marine Drive、Renfrew 庫存也不會改回，畫面會顯示原本的數字。
 
 ## 和訂單同步（order-sync）的關係
 
@@ -60,7 +62,7 @@ order-sync 從商品敘述讀 Pre-Order Deadline。請在該商品的預購訂�
    發布新版本並在商店重新核准／安裝。舊式 custom app 改完 scope 後如果 token 換了，要更新 `SALE_SHOPIFY_ADMIN_TOKEN`。
 2. **資料庫**：Supabase SQL Editor 執行 `supabase/migrations/20261223000001_instock.sql`。
 3. **Edge Function**：`npx supabase functions deploy instock --project-ref <ref>`（保持 JWT 驗證開啟）。不需要新的 Secret
-   （Marine Drive 用 Receiving Tracker 的 `SHOPIFY_FROM_LOCATION_ID`）。
+   （Marine Drive、Renfrew 用 Receiving Tracker 的 `SHOPIFY_FROM_LOCATION_ID`、`SHOPIFY_TO_LOCATION_ID`）。
 4. **員工密碼**：這個工具**一定要有**員工密碼（Sale Manager → Settings 的 Staff password），沒設定不能使用。
 5. Netlify 部署後開啟 `/instock` → Settings → **Test connection**，確認銷售管道清單有 Shop。
 6. 先用 1 個商品測試，到 Shopify 逐項確認，再用 Undo 看還原，之後才批次使用。

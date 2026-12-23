@@ -61,7 +61,7 @@ async function world(list = [preorder(1)], { password = true } = {}) {
   if (password) await pg.exec("insert into sale.settings (key, value) values ('pw_access', extensions.crypt('staff-pw', extensions.gen_salt('bf', 4)))");
   const db = { transaction: (fn) => pg.transaction((tx) => fn({ query: async (text, params) => (await tx.query(text, params || [])).rows })) };
   const shopify = fakeClient(list);
-  const call = (fn, args, extra) => handle(db, fn, args || {}, { code: 'staff-pw', user: 'Amy', client: '1.2.3.4', shopify, locationId: '555', ...extra });
+  const call = (fn, args, extra) => handle(db, fn, args || {}, { code: 'staff-pw', user: 'Amy', client: '1.2.3.4', shopify, locationId: '555', renfrewId: '666', ...extra });
   const convert = async (prices, id = P1, stock) => {
     const { fingerprint, stockFingerprint } = await call('preview', { productId: id });
     return call('convert', { productId: id, fingerprint, stockFingerprint, prices, stock });
@@ -146,6 +146,18 @@ test('Marine Drive 庫存：填了才改、變動要重新確認、失敗只提�
   v(3).inventoryItem.inventoryLevel = null;
   assert.deepEqual((await convert({}, '3', { [v(3).id]: '0' })).notes, []);
   assert.equal(qty(3), 0);
+});
+
+test('Renfrew 負數歸 0（沒填 Marine Drive 也會），正數不動', async () => {
+  const at = (p, md, renfrew) => { const v = p.variants[0]; v.inventoryQuantity = md + renfrew; v.inventoryItem.inventoryLevel = { quantities: [{ quantity: md }] }; v.inventoryItem.renfrew = { quantities: [{ quantity: renfrew }] }; return p; };
+  const { convert, call, shopify } = await world([at(preorder(1), 0, -1), at(preorder(2), -2, -1), at(preorder(3), 0, 4)]);
+  const v = (n) => shopify.products['gid://shopify/Product/' + n].variants[0];
+  const renfrew = (n) => v(n).inventoryItem.renfrew.quantities[0].quantity;
+  const r = await convert({}, P1, { [v(1).id]: '2' });
+  assert.deepEqual([r.notes, r.renfrew, renfrew(1), v(1).inventoryQuantity], [[], [{ label: '', from: -1, to: 0 }], 0, 2]);
+  assert.match((await call('undo', { id: r.id })).notes.join(), /Renfrew was set to 0 .*-1 before/);
+  assert.deepEqual([(await convert({}, '2')).notes, renfrew(2), v(2).inventoryQuantity], [[], 0, -2]);
+  assert.deepEqual([(await convert({}, '3')).renfrew, renfrew(3)], [[], 4]);
 });
 
 test('還有其他選項（尺寸）時保留；款式不對應時不能轉', async () => {
